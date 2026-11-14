@@ -105,3 +105,24 @@ def test_quick_lock_values():
     assert load_config(None, env={"SET_CFG__sync__quick_lock": "always"}).sync["quick_lock"] == "always"
     with pytest.raises(ConfigError):
         load_config(None, env={"SET_CFG__sync__quick_lock": "sometimes"})
+
+
+def test_buzz_lead_gives_the_arrival_offset():
+    """The sound is the door-closing buzz: the arrival is (dwell - transition - lead) before it."""
+    from shabbat_elevator_tracker.model import timeline_from_config
+    from shabbat_elevator_tracker.sync import SyncParams
+
+    assert SyncParams.from_config(config_from_dict({})).offset_seconds == 0.0  # not set: as before
+    cfg = config_from_dict({"anchor": {"sound_before_doors_close_seconds": 1.0}})
+    closes_at = timeline_from_config(cfg).stops[0].door_close  # ~ 10 - 2.5 s after the arrival
+    assert closes_at == pytest.approx(7.5, abs=0.2)
+    assert SyncParams.from_config(cfg).offset_seconds == pytest.approx(closes_at - 1.0)
+    # it replaces offset_seconds
+    both = config_from_dict({"anchor": {"sound_before_doors_close_seconds": 1.0, "offset_seconds": 3.0}})
+    assert SyncParams.from_config(both).offset_seconds == pytest.approx(closes_at - 1.0)
+
+
+@pytest.mark.parametrize("lead", [-0.1, 7.6, 30])
+def test_buzz_lead_must_fit_before_the_doors_close(lead):
+    with pytest.raises(ConfigError, match="sound_before_doors_close_seconds"):
+        config_from_dict({"anchor": {"sound_before_doors_close_seconds": lead}})

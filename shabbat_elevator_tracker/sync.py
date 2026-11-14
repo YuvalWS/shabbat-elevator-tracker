@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .detector import Candidate, similarity
+from .model import timeline_from_config
 
 STATES = ("idle", "searching", "provisional", "locked", "paused")
 
@@ -49,6 +50,13 @@ class SyncParams:
     @classmethod
     def from_config(cls, cfg) -> SyncParams:
         s, e = cfg.sync, cfg.elevator
+        offset = float(cfg.anchor.get("offset_seconds", 0.0))
+        lead = cfg.anchor.get("sound_before_doors_close_seconds")
+        if lead is not None:
+            # The sound is the buzz that warns the doors are about to close, not the arrival:
+            # the arrival is as long before the sound as the doors take to start closing,
+            # minus the warning. This replaces offset_seconds.
+            offset = timeline_from_config(cfg).stops[0].door_close - float(lead)
         return cls(
             cycle_seconds=float(e["cycle_seconds"]),
             gate_seconds=float(s["gate_seconds"]),
@@ -61,7 +69,7 @@ class SyncParams:
             stale_after_seconds=float(s["stale_after_seconds"]),
             adaptive=bool(e["adaptive_cycle"]["enabled"]),
             max_deviation_percent=float(e["adaptive_cycle"]["max_deviation_percent"]),
-            offset_seconds=float(cfg.anchor.get("offset_seconds", 0.0)),
+            offset_seconds=offset,
             report_delay_seconds=float(cfg.detector["max_event_seconds"]) + 2.0,
             quick_lock=str(s.get("quick_lock", "shabbat")),
             quick_lock_min_similarity=float(s.get("quick_lock_min_similarity", 0.95)),

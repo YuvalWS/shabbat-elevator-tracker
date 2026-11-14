@@ -26,7 +26,11 @@ elevator:
 anchor:
   floor: "3"                     # the floor whose stop the microphone hears
   route_index: null              # which visit, if the floor appears twice in the route
-  offset_seconds: 0.0            # anchor time = sound onset - offset
+  # The microphone hears the buzz that warns the doors are about to close, not the arrival.
+  # This is how many seconds before the doors start closing it sounds; the arrival is
+  # derived from it (here 10 - 2.5 - 1 = 6.5 s before the buzz). null = use offset_seconds.
+  sound_before_doors_close_seconds: 1.0
+  offset_seconds: 0.0            # used only when the key above is null: anchor time = sound onset - offset
 
 audio:
   # Anything ffmpeg can open. SET_AUDIO_SOURCE overrides it. ${VAR} is expanded from the

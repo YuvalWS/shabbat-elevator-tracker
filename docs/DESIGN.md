@@ -123,7 +123,14 @@ Arrival times in seconds after the floor-3 arrival (cycle 404.4 s):
 | Model | 0 | 27.7 | 52.6 | 130.1 | 157.8 | 185.5 | 213.2 | 240.9 | 268.6 | 293.5 | 321.3 | 349.0 | 376.7 |
 | Fit residual | −0.8 | masked | −1.1 | +0.4 | −0.3 | −1.1 | −0.3 | +0.1 | +0.3 | faint | +1.6 | +0.7 | +0.6 |
 
-The loud floor-3 sound starts at the floor-3 arrival (± 1 s), so `anchor.offset_seconds = 0`.
+~~The loud floor-3 sound starts at the floor-3 arrival (± 1 s), so `anchor.offset_seconds = 0`.~~
+**Corrected 2026-11-14, after a Shabbat of use:** the sound is the *buzz that warns the doors are
+about to close*, not the arrival. The fit above is unchanged (it only uses differences between
+sounds), but the whole timeline sat one dwell late: the countdown reached zero when the car was
+leaving. `anchor.sound_before_doors_close_seconds` (1 s for the reference building) says how long
+before the doors start closing the buzz sounds; the arrival is then
+`onset − (dwell − door_transition − that)` = 6.5 s before the buzz. `offset_seconds` stays for a
+raw offset and is ignored when this key is set.
 The `calibrate` tool (section 15.3) reproduces this fit automatically.
 
 ---
@@ -196,7 +203,8 @@ elevator:
 anchor:
   floor: "3"                     # floor whose stop the microphone hears
   route_index: null              # which visit, if `floor` appears twice in the route
-  offset_seconds: 0.0            # anchor_time = sound_onset − offset
+  sound_before_doors_close_seconds: 1.0  # the sound is the door-closing buzz; derives the arrival (null = use offset_seconds)
+  offset_seconds: 0.0            # anchor_time = sound_onset − offset (used only when the key above is null)
 
 audio:
   source: "rtsp://frigate.local:8554/doorbell_audio"   # anything ffmpeg opens; SET_AUDIO_SOURCE overrides

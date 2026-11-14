@@ -219,3 +219,11 @@ def test_quick_lock_needs_learned_sound_length_and_window():
     e, _ = learned_engine(quick_lock="off")
     run(e, [(T0, cand(T0))], T0 + 30, window=IN_WINDOW)
     assert not e.locked
+
+
+def test_anchor_is_the_arrival_before_the_buzz():
+    """With an offset the anchor (the floor's arrival) is that much earlier than the sound."""
+    e, _ = new_engine(offset_seconds=6.5)
+    run(e, [(T0, cand(T0)), (T0 + C, cand(T0 + C))], T0 + C + 20)
+    assert e.state == "locked"
+    assert e.last_anchor == pytest.approx(T0 + C - 6.5)

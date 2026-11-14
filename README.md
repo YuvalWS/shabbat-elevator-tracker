@@ -91,6 +91,9 @@ from environment variables, never from the config file, and never logged:
    ```
    It prints a report and writes `calibration.yaml` with suggested values. Dwell times
    come from your config (audio can't separate dwell from travel); observe them once.
+   The sound the microphone hears is the buzz that warns the doors are about to close, not
+   the arrival: set `anchor.sound_before_doors_close_seconds` (about 1) so predictions are
+   for the arrival.
 3. **Check** the config against the recordings:
    ```bash
    shabbat-elevator-tracker -c config.yaml replay recordings

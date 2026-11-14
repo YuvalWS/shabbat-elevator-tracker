@@ -29,7 +29,8 @@ DEFAULTS: dict[str, Any] = {
         "door_transition_seconds": 2.5,
         "travel": {"leg_overhead_seconds": 12.1, "per_floor_seconds": 2.8},
     },
-    "anchor": {"floor": "3", "route_index": None, "offset_seconds": 0.0},
+    "anchor": {"floor": "3", "route_index": None, "offset_seconds": 0.0,
+               "sound_before_doors_close_seconds": None},
     "audio": {
         "source": "",
         "sample_rate": 16000,
@@ -319,6 +320,13 @@ def validate(cfg: Config) -> None:
             errs.append("anchor.route_index is required: anchor.floor appears more than once in the route")
         elif not (0 <= int(ri) < len(route)) or route[int(ri)] != a["floor"]:
             errs.append("anchor.route_index must point to anchor.floor in elevator.route")
+    lead = a.get("sound_before_doors_close_seconds")
+    if lead is not None:
+        anchor_dwell = e["dwell_overrides"].get(a["floor"], float(e["dwell_seconds"]))
+        closes_at = anchor_dwell - float(e["door_transition_seconds"])  # doors start closing, after the arrival
+        if not 0 <= float(lead) <= closes_at:
+            errs.append(f"anchor.sound_before_doors_close_seconds must be between 0 and {closes_at:g} "
+                        "(the time from the arrival to the doors starting to close)")
 
     sr = int(r["audio"]["sample_rate"])
     if sr < 4000:
