@@ -300,7 +300,9 @@ function render() {
       const after = nextArrival(tl, tl.anchor_time_ms, f, n.depart_at + 1);
       $("next-then").textContent = after ? t("next.then", { time: fmtTime(after.arrive_at) }) : "";
     }
-    if (state.prediction.degraded) $("next-then").textContent = t("degraded." + state.prediction.degraded);
+    const dg = state.prediction.degraded;
+    if (dg) $("next-then").textContent = t("degraded." + dg, { ago: fmtAgo(now - (state.sync.last_sync_at_ms || now)) });
+    $("next-then").classList.toggle("warn", dg === "approximate");
     if (lostMs) $("next-then").textContent = t("degraded.server_down", { ago: fmtAgo(lostMs) });
   }
   cd.classList.toggle("stale", !!lostMs);

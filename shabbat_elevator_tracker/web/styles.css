@@ -118,6 +118,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 .countdown.here { color: var(--ok); font-size: clamp(2rem, min(15cqw, 24vh), 8rem); }
 .next-at { font-size: clamp(1.1rem, min(8cqw, 9vh), 4rem); font-weight: 600; font-variant-numeric: tabular-nums; }
 .next-then { color: var(--muted); font-size: 0.95rem; }
+.next-then.warn { color: var(--warn); }
 .message { font-size: clamp(1.1rem, 4vw, 1.6rem); font-weight: 600; padding-block: 6px; }
 .message.warn { color: var(--warn); }
 .message.bad { color: var(--bad); }
@@ -200,7 +201,7 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 /* Small screens (phones, either way up): one column with what matters from across the room,
    the countdown and the arrival time. Shabbat times, the route and the footer are hidden. */
 [data-tier="xs"] .route, [data-tier="xs"] .shaft-panel, [data-tier="xs"] .car-line,
-[data-tier="xs"] .next-then, [data-tier="xs"] .shabbat, [data-tier="xs"] .foot { display: none; }
+[data-tier="xs"] .next-then:not(.warn), [data-tier="xs"] .shabbat, [data-tier="xs"] .foot { display: none; }
 [data-tier="xs"] .app { gap: 6px; padding-block: 4px; }
 [data-tier="xs"] .main { min-height: 0; }
 [data-tier="xs"] .panel { padding: 10px 14px; }

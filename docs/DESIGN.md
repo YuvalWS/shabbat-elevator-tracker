@@ -230,7 +230,10 @@ detector:
 sync:
   gate_seconds: 8.0
   confirm_window_cycles: 3
-  pause_after_missed: 3
+  warn_after_missed: 3           # 4.3.1: "approximate" warning
+  pause_after_missed: 6
+  expected_off: []               # [{from: "03:00", to: "06:00"}] local time
+  pause_after_missed_off: 1
   stale_after_seconds: 7200
 
 calendar:
@@ -385,7 +388,7 @@ States: `idle`, `searching`, `provisional`, `locked`, `paused`.
   idle ───────────────► searching ─────────────► provisional ─────────────────────────► locked
    ▲   (calendar)            ▲                     │ pending expired (> 3·C + gate)        │
    │                         └─────────────────────┘                                       │
-   │                                    paused ◄── missed ≥ pause_after_missed (stream ok) ┤
+   │                                    paused ◄── missed ≥ pause limit (stream ok) ┤
    │                                      │ candidate → provisional (same confirm rule)     │
    └──── window closed and no sync for 2·C (from any state) ◄─────────────────────────────┘
 ```
@@ -413,8 +416,13 @@ States: `idle`, `searching`, `provisional`, `locked`, `paused`.
 - **locked**: `expected = last_anchor + n·C`. Candidate within `±gate` → **sync**
   (`last_anchor` updated, `missed = 0`, adaptive cycle updated). Others → `unmatched`
   (logged only). `expected + gate` passes with no sync and stream `connected` →
-  `missed += 1` (not counted while the stream is lost). `missed ≥ pause_after_missed` →
-  **paused**.
+  `missed += 1` (not counted while the stream is lost). `missed ≥ warn_after_missed` (3):
+  still **locked** and valid, but `degraded: "approximate"` and the page says when the
+  elevator was last heard. `missed ≥ pause_after_missed` (6) → **paused**; inside the
+  `expected_off` local-time ranges (this building: 03:00–06:00) the limit is
+  `pause_after_missed_off` (1), also when a range starts with misses already counted.
+  Rationale (2026-11-28 Shabbat): short misses are detector misses and recover in phase;
+  a real stop is the night one.
 - **paused**: prediction invalid (`reason: "elevator_paused"`). Re-lock needs a
   confirmed pair or a quick lock, because the phase after a pause is arbitrary (94 s
   shift observed).
@@ -897,6 +905,15 @@ sync. Generated on the fly in tests (no audio committed except, if useful, a few
   clone (`git config user.email <id>+YuvalWS@users.noreply.github.com`). Before the
   first push, check `git log --format='%ae %ce' | sort -u` shows only that address.
 - `save_clips` writes real audio; the README warns about it.
+- Visitor counts (`clients.py`, 2026-11-28): a request to the page, `/api/v1/state` or
+  `/api/v1/stream` increments a counter for the label `kind|browser major|system` derived
+  from the `User-Agent` (at most 64 labels a day, the rest is `other`). "Unique" is a count
+  of new `blake2b(salt, ip, ua)` values; the random salt and the hashes live in memory only
+  and are dropped at midnight. After a restart the same day's count is kept as a floor. The IP
+  comes from `CF-Connecting-IP` only when the request arrives from loopback/LAN (the tunnel).
+  Stored: `clients.json` (today, 56 days of totals) and one `clients` event a day, hidden
+  from the public `/api/v1/events` unless `expose_debug`. No admin API (see
+  `docs/plans/admin-api.md`, set aside).
 
 ## 19. Proxmox setup instructions (deliverable)
 
@@ -1054,3 +1071,19 @@ Changes made while implementing, with the reason:
   stream (a frozen or powered-off server never closes it, and the browser would wait forever);
   the countdown is then dimmed with "server unreachable, last update …", and after 5 minutes
   the prediction, the car line and the shaft's car are hidden until the server is back.
+
+### 23.x Diagnostics (2026-11-28)
+
+- Journal lines for every sync decision (`sync: stop expected 03:08:44 was not heard (2 in a
+  row; warns at 3, pauses at 6)`, lock, pause, unlock) and for every missed slot (`slot 03:08:51:
+  loudest sound 18.5 dB (threshold 25) +1.1 s from the expected time, 1 candidate(s) nearby`).
+- Event `slot` (`outcome: missed`) in the event log: `peak_score_db`, `peak_offset_s`,
+  `seconds_above_release`, `background_db`, `near` (candidates within the gate ± 20 s with
+  duration, peak, similarity, rejected/verdict). `sync` events carry `error_s` (how early or late
+  the stop was against the expectation). Hidden from the public events API unless `expose_debug`.
+- `diagnostics.clips: misses | all`: WAV clips (16 kHz mono) `YYYYMMDD-HHMMSS-missed.wav`
+  (40 s around the expected sound) and `-heard.wav` (8 s before to 6 s after the sound), only while
+  `calendar.in_window`, in `data_dir/clips`, deleted after `clip_days` (7). About 0.7–1.3 MB each,
+  roughly 160 MB for a Shabbat in `all` mode. Real audio of the building: never commit.
+- The in-memory event list holds 3000 events (was 500) so the API reaches back further.
+

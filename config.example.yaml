@@ -69,7 +69,13 @@ sync:
   confirm_window_cycles: 3
   quick_lock: shabbat            # predict from one stop that sounds like the learned one,
                                  # confirmed on the next round: shabbat (in the window), always, off
-  pause_after_missed: 3          # missed stops before "paused"
+  warn_after_missed: 3           # missed stops in a row before the times are marked "approximate"
+                                 # ("last heard 20 min ago"); 0 = never warn
+  pause_after_missed: 6          # missed stops in a row before "paused" (the elevator stopped)
+  expected_off: []               # local times when the elevator is expected to be stopped; there
+                                 # pause_after_missed_off applies. Quote the times, e.g.
+                                 #   - {from: "03:00", to: "06:00"}
+  pause_after_missed_off: 1
   stale_after_seconds: 7200
 
 calendar:
@@ -90,6 +96,8 @@ server:
   port: 8080
   cors_origins: ["*"]
   expose_debug: true             # false hides /api/v1/debug and debug fields (public exposure)
+  count_clients: true            # daily counts of browser/system/visits, no per-client records
+                                 # (clients.json in data_dir, a "clients" event each midnight)
   allow_manual_sync: false       # enables POST /api/v1/sync
   web_root: null                 # null = bundled web client; a path overrides; "" disables
   dev_clock_speed: 1.0           # >1 only with a file/loop source (testing)
@@ -98,6 +106,14 @@ storage:
   data_dir: "/data"
   event_log_days: 14
   save_clips: false              # WARNING: writes real audio around each candidate (private)
+
+diagnostics:
+  slot_log: true                 # a "slot" event for every missed stop: how loud the loudest sound
+                                 # was, the background, the candidates nearby and why they failed
+  clips: "off"                   # off | misses | all: short WAV clips of stops during Shabbat only
+                                 # (misses = the ones not heard). WARNING: real audio of the building,
+                                 # kept in data_dir/clips, never commit it
+  clip_days: 7                   # clips older than this are deleted
 
 logging:
   level: "INFO"

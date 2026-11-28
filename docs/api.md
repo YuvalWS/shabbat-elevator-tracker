@@ -51,6 +51,8 @@ needs to push when something changes.
   missed: the elevator stopped).
 - `prediction.reason` when not valid: `no_sync`, `elevator_paused`, `stale`, `outside_shabbat`.
 - `prediction.degraded`: `audio_lost` while the stream is down but the last sync is fresh;
+  `approximate` while locked but the last `sync.warn_after_missed` (3) stops were not heard
+  (the times are a guess; the page says when the elevator was last heard);
   `unconfirmed` after a quick lock from a single stop, until the next stop is heard on time.
 - `sync.confirmed`: `false` during that unconfirmed quick lock, `null` when not locked.
 - Timeline offsets are seconds after the anchor floor's arrival; floor `t` arrival times

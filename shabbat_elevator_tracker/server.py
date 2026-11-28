@@ -11,6 +11,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .calendar import iso
+from .clients import client_ip
 from .service import Service
 
 log = logging.getLogger(__name__)
@@ -77,9 +78,28 @@ async def _revalidate_static(request: web.Request, handler):
     return resp
 
 
+_COUNTED = {"/": "page", "/index.html": "page", "/api/v1/state": "state", "/api/v1/stream": "stream"}
+
+
+def _count_clients_middleware(service: Service):
+    @web.middleware
+    async def count(request: web.Request, handler):
+        kind = _COUNTED.get(request.path)
+        if kind and request.method == "GET" and service.clients:
+            try:
+                ip = client_ip(request.remote, request.headers.get("CF-Connecting-IP"))
+                service.clients.record(request.headers.get("User-Agent", ""), ip, kind, service.clock.now())
+            except Exception:  # noqa: BLE001
+                log.debug("client not counted", exc_info=True)
+        return await handler(request)
+
+    return count
+
+
 def create_app(service: Service) -> web.Application:
     cfg = service.cfg
-    app = web.Application(middlewares=[_cors_middleware(list(cfg.server["cors_origins"])), _revalidate_static])
+    app = web.Application(middlewares=[_cors_middleware(list(cfg.server["cors_origins"])), _revalidate_static,
+                                       _count_clients_middleware(service)])
     app[SERVICE_KEY] = service
     r = app.router
     r.add_get("/api/v1/state", h_state)
@@ -140,7 +160,7 @@ async def h_events(request: web.Request) -> web.Response:
         return _json({"error": "bad_limit"}, 400)
     evs = svc.store.recent_events(limit)
     if not svc.debug:
-        evs = [e for e in evs if e.get("type") != "candidate"]
+        evs = [e for e in evs if e.get("type") not in ("candidate", "clients", "slot")]
         evs = [{k: v for k, v in e.items() if k != "error"} for e in evs]
     return _json({"events": [e | {"at_iso": iso(e.get("at"))} for e in evs]})
 

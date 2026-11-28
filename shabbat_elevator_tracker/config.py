@@ -60,7 +60,10 @@ DEFAULTS: dict[str, Any] = {
         "quick_lock": "shabbat",
         "quick_lock_min_similarity": 0.95,
         "quick_lock_min_seconds": 5.0,
-        "pause_after_missed": 3,
+        "warn_after_missed": 3,
+        "pause_after_missed": 6,
+        "pause_after_missed_off": 1,
+        "expected_off": [],
         "stale_after_seconds": 7200.0,
     },
     "calendar": {
@@ -79,11 +82,13 @@ DEFAULTS: dict[str, Any] = {
         "port": 8080,
         "cors_origins": ["*"],
         "expose_debug": True,
+        "count_clients": True,
         "allow_manual_sync": False,
         "web_root": None,
         "dev_clock_speed": 1.0,
     },
     "storage": {"data_dir": "/data", "event_log_days": 14, "save_clips": False},
+    "diagnostics": {"slot_log": True, "clips": "off", "clip_days": 7},
     "logging": {"level": "INFO"},
 }
 
@@ -148,6 +153,10 @@ class Config:
     @property
     def server(self) -> dict:
         return self.raw["server"]
+
+    @property
+    def diagnostics(self) -> dict:
+        return self.raw["diagnostics"]
 
     @property
     def storage(self) -> dict:
@@ -371,6 +380,25 @@ def validate(cfg: Config) -> None:
         r["sync"]["quick_lock"] = "shabbat" if ql else "off"
     elif str(ql) not in ("shabbat", "always", "off"):
         errs.append("sync.quick_lock must be shabbat, always or off")
+
+    sy = r["sync"]
+    if int(sy["warn_after_missed"]) < 0 or int(sy["pause_after_missed"]) < 1 or int(sy["pause_after_missed_off"]) < 1:
+        errs.append("sync.warn_after_missed must be >= 0 (0 = never) and the pause thresholds >= 1")
+    elif int(sy["warn_after_missed"]) > int(sy["pause_after_missed"]):
+        errs.append("sync.warn_after_missed must not be larger than sync.pause_after_missed")
+    off = sy.get("expected_off") or []
+    sy["expected_off"] = off
+    if not isinstance(off, list) or not all(
+            isinstance(x, dict) and re.fullmatch(r"\d{1,2}:\d{2}", str(x.get("from", "")))
+            and re.fullmatch(r"\d{1,2}:\d{2}", str(x.get("to", ""))) for x in off):
+        errs.append("sync.expected_off must be a list of {from: HH:MM, to: HH:MM} (local time)")
+    dg = r["diagnostics"]
+    if isinstance(dg["clips"], bool):  # YAML reads a bare off/on as a boolean
+        dg["clips"] = "all" if dg["clips"] else "off"
+    if str(dg["clips"]) not in ("off", "misses", "all"):
+        errs.append("diagnostics.clips must be off, misses or all")
+    if float(dg["clip_days"]) <= 0:
+        errs.append("diagnostics.clip_days must be > 0")
 
     if errs:
         raise ConfigError("invalid configuration:\n  - " + "\n  - ".join(errs))

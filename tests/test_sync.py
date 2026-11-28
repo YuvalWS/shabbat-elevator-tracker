@@ -71,7 +71,7 @@ def test_distractor_just_before_anchor_is_replaced():
 
 
 def test_pause_after_three_misses_then_relock_after_phase_jump():
-    e, evs = new_engine()
+    e, evs = new_engine(pause_after_missed=3)
     ev = [(T0 + k * C, cand(T0 + k * C)) for k in range(4)]
     resume = T0 + 3 * C + 3 * 3600 + 94
     ev += [(resume + k * C, cand(resume + k * C)) for k in range(3)]
@@ -227,3 +227,71 @@ def test_anchor_is_the_arrival_before_the_buzz():
     run(e, [(T0, cand(T0)), (T0 + C, cand(T0 + C))], T0 + C + 20)
     assert e.state == "locked"
     assert e.last_anchor == pytest.approx(T0 + C - 6.5)
+
+
+def locked_then_silent(**kw):
+    """Locked on a pair of stops, then nothing is heard."""
+    e, evs = new_engine(**kw)
+    run(e, [(T0, cand(T0)), (T0 + C, cand(T0 + C))], T0 + C + 20)
+    assert e.state == "locked"
+    return e, evs
+
+
+def silent_for(e, cycles, **tick):
+    """Advance past `cycles` missed stops (each is declared gate + report delay after its time)."""
+    t = e.last_anchor + cycles * C + 8 + 32 + 20
+    for s in range(int(e.last_anchor + C + 20), int(t), 2):
+        e.tick(float(s), True, None, **tick)
+    return t
+
+
+def test_warns_after_three_misses_and_pauses_after_six():
+    e, evs = locked_then_silent()
+    assert not e.approximate
+    silent_for(e, 2)
+    assert e.missed == 2 and not e.approximate and e.state == "locked"
+    silent_for(e, 3)
+    assert e.missed == 3 and e.approximate and e.state == "locked"  # a warning, the times are still shown
+    assert e.prediction_status(T0 + 4 * C)[0] is True
+    silent_for(e, 5)
+    assert e.missed == 5 and e.approximate and e.state == "locked"
+    silent_for(e, 6)
+    assert e.state == "paused" and not e.approximate
+    pause = next(x for x in evs if x["type"] == "pause")
+    assert pause["missed"] == 6 and pause["expected_off"] is False
+
+
+def test_warning_can_be_turned_off_and_moved():
+    e, _ = locked_then_silent(warn_after_missed=0)
+    silent_for(e, 5)
+    assert e.missed == 5 and not e.approximate
+    e, _ = locked_then_silent(warn_after_missed=2, pause_after_missed=4)
+    silent_for(e, 2)
+    assert e.approximate
+    silent_for(e, 4)
+    assert e.state == "paused"
+
+
+def test_a_heard_stop_clears_the_warning():
+    e, _ = locked_then_silent()
+    silent_for(e, 3)
+    assert e.approximate
+    nxt = e.expected_next() + 3  # the elevator is heard again, a little late
+    e.candidate(cand(nxt), nxt + 10)
+    assert e.missed == 0 and not e.approximate
+
+
+def test_one_miss_pauses_while_the_elevator_is_expected_off():
+    e, evs = locked_then_silent()
+    silent_for(e, 1, expected_off=True)
+    assert e.state == "paused"
+    pause = next(x for x in evs if x["type"] == "pause")
+    assert pause["missed"] == 1 and pause["expected_off"] is True
+
+
+def test_the_off_period_starting_with_misses_already_counted_pauses_at_once():
+    e, _ = locked_then_silent()
+    silent_for(e, 3)
+    assert e.missed == 3 and e.state == "locked"
+    e.tick(T0 + 4 * C, True, None, expected_off=True)  # no new miss, but the off hours begin
+    assert e.state == "paused"

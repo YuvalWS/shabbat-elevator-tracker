@@ -16,7 +16,7 @@ import numpy as np
 from .calendar import ShabbatCalendar, iso
 from .config import Config, config_from_dict
 from .pipeline import AudioPipeline
-from .sync import SyncEngine, SyncParams
+from .sync import OffHours, SyncEngine, SyncParams
 
 NAME_RE = re.compile(r"^(\d{12,14})\.wav$")
 GAP_SECONDS = 3.0
@@ -76,6 +76,7 @@ def run_replay(cfg: Config, directory: str | Path, chunk_seconds: float = 5.0,
     sync = SyncEngine(SyncParams.from_config(cfg), on_event=res.events.append)
     pipe = AudioPipeline(cfg, sync, on_candidate=lambda c, v: res.candidates.append(c.as_dict()))
     cal = ShabbatCalendar.from_config(cfg) if use_calendar else None
+    off = OffHours.from_config(cfg)
     t_start = time.perf_counter()
     prev_end: float | None = None
     res.start = files[0][1]
@@ -87,7 +88,7 @@ def run_replay(cfg: Config, directory: str | Path, chunk_seconds: float = 5.0,
         for i in range(0, len(data), step):
             pipe.push(data[i:i + step])
             now = pipe.session_time
-            sync.tick(now, True, cal.in_window(now) if cal else None)
+            sync.tick(now, True, cal.in_window(now) if cal else None, off.active(now))
         prev_end = t0 + len(data) / sr
         res.audio_seconds += len(data) / sr
         if progress:
@@ -138,7 +139,8 @@ def compare_expected(res: ReplayResult, expected: dict, cfg: Config,
     for pz in expected.get("pauses", []):
         last, nxt = _parse_iso(pz["last_anchor"]), _parse_iso(pz["next_anchor"])
         pauses = [e for e in res.events if e["type"] == "pause" and last < e["at"] < nxt]
-        limit = last + 3 * cyc + gate + float(cfg.detector["max_event_seconds"]) + 2 + 5
+        n_miss = 1 if OffHours.from_config(cfg).active(last) else int(cfg.sync["pause_after_missed"])
+        limit = last + n_miss * cyc + gate + float(cfg.detector["max_event_seconds"]) + 2 + 5
         if not pauses:
             ok = False
             lines.append(f"  FAIL: no pause detected for {pz['local']}")

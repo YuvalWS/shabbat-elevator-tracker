@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 
 class StateStore:
-    def __init__(self, data_dir: str | os.PathLike, event_log_days: int = 14, memory_events: int = 500) -> None:
+    def __init__(self, data_dir: str | os.PathLike, event_log_days: int = 14, memory_events: int = 3000) -> None:
         self.dir = Path(data_dir)
         self.event_log_days = event_log_days
         self.events: deque[dict] = deque(maxlen=memory_events)

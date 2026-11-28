@@ -6,18 +6,29 @@ import asyncio
 import logging
 import time
 from collections import deque
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from . import API_VERSION, __version__
 from .calendar import ShabbatCalendar, iso
+from .clients import ClientStats
 from .clock import Clock, RealClock, ScaledClock
 from .config import Config
+from .diagnostics import (
+    HEARD_AFTER,
+    HEARD_BEFORE,
+    MISS_AFTER,
+    MISS_BEFORE,
+    Diagnostics,
+    slot_report,
+)
 from .ingest import AudioIngest, StreamStatus
 from .model import next_arrival, next_arrivals, position, scaled, timeline_from_config
 from .pipeline import AudioPipeline
 from .store import StateStore
-from .sync import SyncEngine, SyncParams
+from .sync import OffHours, SyncEngine, SyncParams
 
 log = logging.getLogger(__name__)
 
@@ -44,11 +55,17 @@ class Service:
         self.ingest = AudioIngest(cfg.audio, self.clock, self._on_audio, self._on_status,
                                   tz=cfg.calendar["timezone"], data_dir=cfg.storage["data_dir"])
         self.started_at = self.clock.now()
+        self.clients = ClientStats(
+            self.store.dir / "clients.json" if self.store.writable else None, cfg.calendar["timezone"],
+            on_day_end=lambda s: self.store.add_event({"type": "clients", "at": self.clock.now(), **s}),
+        ) if cfg.server["count_clients"] else None
         self._subscribers: set[asyncio.Queue] = set()
         self._last_sig = None
         self._tasks: list[asyncio.Task] = []
         self.candidates: deque[dict] = deque(maxlen=20)
-        self._clip_buf: deque[tuple[float, np.ndarray]] = deque(maxlen=400)
+        self.diag = Diagnostics(cfg, self.store.dir, self.store.writable)
+        self._tz = ZoneInfo(cfg.calendar["timezone"])
+        self.off_hours = OffHours.from_config(cfg)
         self.version = 0
         snap = self.store.load_state()
         if snap:
@@ -61,46 +78,78 @@ class Service:
     # ------------------------------------------------------------ callbacks
     def _on_event(self, ev: dict) -> None:
         self.store.add_event(ev)
+        self._log_event(ev)
         if ev["type"] in ("lock", "sync", "rephase", "pause"):
             self.store.save_state(self.sync.snapshot())
         if ev["type"] in NOTIFY_TYPES:
             self._maybe_notify(force=ev["type"] in ("sync", "lock", "rephase"))
+        if ev["type"] == "miss":
+            self._on_miss(ev)
+
+    def _hms(self, t: float | None) -> str:
+        return "-" if t is None else datetime.fromtimestamp(t, self._tz).strftime("%H:%M:%S")
+
+    def _log_event(self, ev: dict) -> None:
+        """One readable journal line for what the sync engine decided."""
+        kind = ev["type"]
+        p = self.sync.p
+        if kind in ("lock", "rephase"):
+            log.info("sync: %s at %s (%s%s)", kind, self._hms(ev.get("anchor_time")), ev.get("source"),
+                     "" if ev.get("confirmed", True) else ", unconfirmed")
+        elif kind == "unlock":
+            log.info("sync: dropped the unconfirmed lock, the next stop (expected %s) was not heard",
+                     self._hms(ev.get("expected")))
+        elif kind == "pause":
+            log.info("sync: paused after %d missed stops%s; listening for the elevator to start again",
+                     ev.get("missed", 0), " (expected off hours)" if ev.get("expected_off") else "")
+        elif kind == "miss":
+            n = ev.get("missed", 0)
+            log.log(logging.WARNING if p.warn_after_missed and n == p.warn_after_missed else logging.INFO,
+                    "sync: stop expected %s was not heard (%d in a row; warns at %d, pauses at %d)",
+                    self._hms(ev.get("expected")), n, p.warn_after_missed, self.sync.pause_limit())
+        elif kind == "transition":
+            log.info("sync: %s -> %s", ev.get("from"), ev.get("to"))
+
+    def _on_miss(self, ev: dict) -> None:
+        """Why was the stop not heard? One `slot` event, and a clip of the minute if wanted."""
+        centre = ev["expected"] + self.sync.p.offset_seconds
+        d = self.cfg.detector
+        if self.diag.slot_log:
+            rep = slot_report(self.pipeline.score_hist, self.candidates, centre, self.sync.p.gate_seconds,
+                              float(d["release_db"]), float(d["threshold_db"]), self.pipeline.background_db())
+            self.store.add_event({"type": "slot", "at": ev["at"], "outcome": "missed", "expected": ev["expected"],
+                                  "missed": ev.get("missed"), **rep})
+            near = [c for c in rep["near"] if not c["rejected"] or c["rejected"] != "short"]
+            log.info("slot %s: loudest sound %s dB (threshold %g) %s s from the expected time, %d candidate(s) nearby%s",
+                     self._hms(centre), rep.get("peak_score_db"), float(d["threshold_db"]), rep.get("peak_offset_s"),
+                     len(rep["near"]), "" if not near else " (" + ", ".join(
+                         f"{c['verdict'] or c['rejected']} {c['duration']}s" for c in near[:3]) + ")")
+        if self.diag.wants("missed", self.calendar.in_window(ev["at"])):
+            self.diag.save_slot("missed", centre - MISS_BEFORE, centre + MISS_AFTER, centre)
 
     def _on_candidate(self, cand, verdict) -> None:
         self.candidates.append(cand.as_dict())
-        if self.cfg.storage.get("save_clips"):
-            self._save_clip(cand)
+        if self.diag.legacy:
+            self.diag.save_candidate(cand.onset, cand.verdict)
+        if verdict in ("sync", "lock", "rephase", "quick_lock") and self.diag.wants(
+                "heard", self.calendar.in_window(self.clock.now())):
+            t0, t1 = cand.onset - HEARD_BEFORE, cand.onset + cand.duration + HEARD_AFTER
+            try:  # wait for the audio after the sound to arrive
+                asyncio.get_running_loop().call_later(
+                    HEARD_AFTER + 2, self.diag.save_slot, "heard", t0, t1, cand.onset)
+            except RuntimeError:
+                self.diag.save_slot("heard", t0, t1, cand.onset)
 
     def _on_audio(self, samples: np.ndarray, t_first: float, new_session: bool) -> None:
         if new_session or self.pipeline.session_time is None:
             self.pipeline.start_session(t_first)
         self.pipeline.push(samples, now=self.clock.now())
-        if self.cfg.storage.get("save_clips"):
-            self._clip_buf.append((t_first, samples))
+        self.diag.push_audio(t_first, samples)
 
     def _on_status(self, status: StreamStatus) -> None:
         self.store.add_event({"type": "stream", "at": self.clock.now(), "state": status.state,
                               "error": status.last_error if status.state == "lost" else None})
         self._maybe_notify()
-
-    def _save_clip(self, cand) -> None:
-        import wave
-        from pathlib import Path
-
-        try:
-            d = Path(self.cfg.storage["data_dir"]) / "clips"
-            d.mkdir(parents=True, exist_ok=True)
-            parts = [(t, x) for t, x in self._clip_buf if cand.onset - 6 <= t <= cand.onset + 20]
-            if not parts:
-                return
-            with wave.open(str(d / f"{int(cand.onset * 1000)}-{cand.verdict}.wav"), "wb") as w:
-                w.setnchannels(1)
-                w.setsampwidth(2)
-                w.setframerate(int(self.cfg.audio["sample_rate"]))
-                for _t, x in parts:
-                    w.writeframes(x.tobytes())
-        except OSError as e:
-            log.debug("clip not saved: %s", e)
 
     # ------------------------------------------------------------ notify
     def subscribe(self) -> asyncio.Queue:
@@ -145,11 +194,15 @@ class Service:
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
         self.store.save_state(self.sync.snapshot())
+        if self.clients:
+            self.clients.flush(self.clock.now())
 
     def tick(self) -> None:
         now = self.clock.now()
+        if self.clients:
+            self.clients.tick(now)
         stream_ok = self.ingest.status.state == "connected"
-        self.sync.tick(now, stream_ok, self.calendar.in_window(now))
+        self.sync.tick(now, stream_ok, self.calendar.in_window(now), self.off_hours.active(now))
         self._maybe_notify()
 
     async def _ticker(self) -> None:
@@ -159,6 +212,7 @@ class Service:
                 self.tick()
                 if time.time() - last_prune > 3600:
                     self.store.prune(self.clock.now())
+                    self.diag.purge()
                     self.store.save_state(self.sync.snapshot())
                     last_prune = time.time()
             except Exception:  # noqa: BLE001
@@ -188,6 +242,8 @@ class Service:
         degraded = None
         if valid and self.ingest.status.state != "connected":
             degraded = "audio_lost"
+        elif valid and self.sync.approximate:
+            degraded = "approximate"
         elif valid and not self.sync.confirmed:
             degraded = "unconfirmed"
         anchor = self.sync.last_anchor
@@ -277,4 +333,5 @@ class Service:
             "sync": {k: v for k, v in self.sync.snapshot().items() if k != "ref_spectrum"},
             "has_reference_sound": self.sync.ref_spectrum is not None,
             "uptime_s": round(now - self.started_at, 1),
+            "clients": self.clients.snapshot() if self.clients else None,
         }

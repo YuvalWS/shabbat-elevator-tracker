@@ -89,7 +89,8 @@ def test_similarity():
 
 @pytest.mark.parametrize("seed", [3, 4])
 def test_synthetic_hours_lock_pause_relock(seed):
-    cfg = config_from_dict({"audio": {"sample_rate": 8000}, "calendar": {"enabled": False}})
+    cfg = config_from_dict({"audio": {"sample_rate": 8000}, "calendar": {"enabled": False},
+                            "sync": {"pause_after_missed": 3}})
     pl = synth.plan(cfg, 2.2 * 3600, seed=seed, pauses=[(3000, 2000, 94)], distractors_per_hour=30)
     events = []
     sync = SyncEngine(SyncParams.from_config(cfg), on_event=events.append)

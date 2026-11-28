@@ -121,6 +121,9 @@ For access from outside (e.g. Cloudflare Tunnel), set `server.expose_debug: fals
 keep `server.allow_manual_sync: false`; everything left is read-only. The web client can
 also be hosted elsewhere and pointed at the API (`?api=https://…` or Settings).
 
+**Stats.** Visits are counted per day by browser and system (no IP addresses or per-client records;
+`clients.json` in the data directory). Turn it off with `server.count_clients: false`.
+
 ## Home Assistant
 
 Install `custom_components/shabbat_elevator_tracker` (HACS custom repository, or copy

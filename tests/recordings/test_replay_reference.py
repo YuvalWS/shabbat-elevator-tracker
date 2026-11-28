@@ -20,7 +20,7 @@ TABLE_4_3 = {"3": 0, "1": 27.7, "G": 52.6, "2": 130.1, "4": 157.8, "6": 185.5, "
 
 
 def test_replay_meets_acceptance():
-    cfg = config_from_dict({})
+    cfg = config_from_dict({"sync": {"expected_off": [{"from": "03:00", "to": "06:00"}]}})
     t = time.perf_counter()
     res = run_replay(cfg, RECORDINGS)
     ok, lines = compare_expected(res, load_expected(EXPECTED), cfg)

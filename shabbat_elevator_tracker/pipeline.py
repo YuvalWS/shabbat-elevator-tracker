@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 
 import numpy as np
@@ -27,6 +28,7 @@ class AudioPipeline:
         self.last_score = 0.0
         self.last_level_db = -120.0
         self.frames_total = 0
+        self.score_hist: deque[tuple[float, float]] = deque(maxlen=1200)  # (time, score) for the last 2 min
 
     def start_session(self, t0: float) -> None:
         """New contiguous audio session starting at epoch t0 (after a gap or reconnect)."""
@@ -37,6 +39,13 @@ class AudioPipeline:
         self._t0 = t0
         self._samples = 0
         self.features.set_frame_index(0)
+
+    def background_db(self) -> float | None:
+        """Mean background level in the detector band (dB), if known."""
+        bg = self.features._background
+        if bg is None:
+            return None
+        return float(np.mean(bg[self.features.score_bands]))
 
     @property
     def session_time(self) -> float | None:
@@ -57,6 +66,7 @@ class AudioPipeline:
         self.last_score = float(batch.score[-1])
         self.last_level_db = float(batch.level_db[-1])
         self.frames_total += len(batch)
+        self.score_hist.extend(zip(times.tolist(), batch.score.tolist(), strict=True))
         cands = self.detector.push(times, batch.score, batch.excess)
         t_now = now if now is not None else float(times[-1])
         for c in cands:

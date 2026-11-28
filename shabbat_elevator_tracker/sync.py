@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from .detector import Candidate, similarity
 from .model import timeline_from_config
@@ -37,7 +39,9 @@ class SyncParams:
     confirm_max_duration_ratio: float = 1.6
     sync_min_similarity: float = 0.80  # a locked sync must resemble the learned anchor sound
     confirm_window_cycles: int = 3
-    pause_after_missed: int = 3
+    warn_after_missed: int = 3  # missed stops before the prediction is marked approximate (0 = never)
+    pause_after_missed: int = 6  # missed stops before "paused"
+    pause_after_missed_off: int = 1  # ... while the elevator is expected to be off
     stale_after_seconds: float = 7200.0
     adaptive: bool = True
     max_deviation_percent: float = 2.0
@@ -65,7 +69,9 @@ class SyncParams:
             confirm_max_duration_ratio=float(s.get("confirm_max_duration_ratio", 1.6)),
             sync_min_similarity=float(s.get("sync_min_similarity", 0.80)),
             confirm_window_cycles=int(s["confirm_window_cycles"]),
+            warn_after_missed=int(s["warn_after_missed"]),
             pause_after_missed=int(s["pause_after_missed"]),
+            pause_after_missed_off=int(s["pause_after_missed_off"]),
             stale_after_seconds=float(s["stale_after_seconds"]),
             adaptive=bool(e["adaptive_cycle"]["enabled"]),
             max_deviation_percent=float(e["adaptive_cycle"]["max_deviation_percent"]),
@@ -75,6 +81,30 @@ class SyncParams:
             quick_lock_min_similarity=float(s.get("quick_lock_min_similarity", 0.95)),
             quick_lock_min_seconds=float(s.get("quick_lock_min_seconds", 5.0)),
         )
+
+
+class OffHours:
+    """Local-time ranges (`sync.expected_off`) when the elevator is expected to be stopped."""
+
+    def __init__(self, ranges: list[dict], tz: str) -> None:
+        self.tz = ZoneInfo(tz)
+        self.ranges = [(self._minutes(r["from"]), self._minutes(r["to"])) for r in ranges]
+
+    @staticmethod
+    def _minutes(hhmm: str) -> int:
+        h, m = str(hhmm).split(":")
+        return int(h) * 60 + int(m)
+
+    @classmethod
+    def from_config(cls, cfg) -> OffHours:
+        return cls(cfg.sync["expected_off"], cfg.calendar["timezone"])
+
+    def active(self, now: float) -> bool:
+        if not self.ranges:
+            return False
+        t = datetime.fromtimestamp(now, self.tz)
+        m = t.hour * 60 + t.minute
+        return any(a <= m < b if a <= b else (m >= a or m < b) for a, b in self.ranges)
 
 
 class SyncEngine:
@@ -95,6 +125,7 @@ class SyncEngine:
         self.n_next = 1
         self.pending: deque[_Pending] = deque(maxlen=20)
         self.in_window: bool | None = None
+        self.expected_off = False
         self.state = "searching"
         self.cycle_history: deque[tuple[float, float]] = deque(maxlen=50)
         self.recent: deque[dict] = deque(maxlen=20)
@@ -218,7 +249,7 @@ class SyncEngine:
                 self.cycle = cycle_before
                 self._adapt(t - prev_anchor, k0)
                 self.syncs_total -= 1
-                self._lock(t, now, "audio", "sync", replaces=replaced)
+                self._lock(t, now, "audio", "sync", replaces=replaced, error_s=round(t - expected, 2))
                 self._slot = (expected, abs(t - expected), cycle_before, prev_anchor, k0)
                 verdict = "sync"
             elif (k >= 1 and abs(rel - k * self.cycle) <= self.p.gate_seconds
@@ -226,7 +257,7 @@ class SyncEngine:
                 expected = self.last_anchor + k * self.cycle
                 slot = (expected, abs(t - expected), self.cycle, self.last_anchor, k)
                 self._adapt(rel, k)
-                self._lock(t, now, "audio", "sync")
+                self._lock(t, now, "audio", "sync", error_s=round(t - expected, 2))
                 self._slot = slot
                 verdict = "sync"
             elif k == 0 and abs(rel) <= self.p.gate_seconds:
@@ -286,9 +317,11 @@ class SyncEngine:
         self._lock(anchor_time, now, "manual", "lock")
         self._set_state(now)
 
-    def tick(self, now: float, stream_ok: bool = True, in_window: bool | None = None) -> None:
+    def tick(self, now: float, stream_ok: bool = True, in_window: bool | None = None,
+             expected_off: bool = False) -> None:
         self._now = now
         self.in_window = in_window
+        self.expected_off = expected_off
         if not stream_ok:
             self._stream_gap = True
         if self.locked and self.last_anchor is not None:
@@ -310,13 +343,11 @@ class SyncEngine:
                     self._emit("unlock", now, reason="unconfirmed", expected=exp)
                     break
                 self._stream_gap = not stream_ok
-                if self.missed >= self.p.pause_after_missed:
-                    self.locked = False
-                    self.paused = True
-                    self.paused_since = now
-                    self.pending.clear()
-                    self._emit("pause", now, last_sync_at=self.last_sync_at, missed=self.missed)
+                if self._pause_if_due(now):
                     break
+            else:
+                # no new miss, but the elevator may have just become expected to be off
+                self._pause_if_due(now)
         idle_due = (
             in_window is False
             and (self.last_sync_at is None or now - self.last_sync_at > 2 * self.cycle)
@@ -327,6 +358,26 @@ class SyncEngine:
             self.paused_since = None
         self._prune(now)
         self._set_state(now)
+
+    def pause_limit(self) -> int:
+        return self.p.pause_after_missed_off if self.expected_off else self.p.pause_after_missed
+
+    def _pause_if_due(self, now: float) -> bool:
+        if not self.locked or self.missed < self.pause_limit():
+            return False
+        self.locked = False
+        self.paused = True
+        self.paused_since = now
+        self.pending.clear()
+        self._emit("pause", now, last_sync_at=self.last_sync_at, missed=self.missed,
+                   expected_off=self.expected_off)
+        return True
+
+    @property
+    def approximate(self) -> bool:
+        """Locked, but the last several stops were not heard: the times are a guess."""
+        w = self.p.warn_after_missed
+        return self.locked and w > 0 and self.missed >= w
 
     def _dissimilar(self, cand: Candidate) -> bool:
         if self.ref_spectrum is None or cand.spectrum is None:
