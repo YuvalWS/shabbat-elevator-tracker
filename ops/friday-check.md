@@ -27,7 +27,8 @@ pointed to them by the stub.
 3. Read `ops/expected-config.yaml` from the same repo folder these instructions came from.
 4. Note the time at which you fetched, to compare with the report's `now.server_time`.
 
-If a request fails, retry it once after 30 seconds. A second failure is a failure of that check.
+If a request fails, retry it once straight away (do not use `sleep`: the sandbox blocks it). A second failure is a failure of that check.
+If every request, including the guest pages, is refused with a proxy error such as `CONNECT tunnel failed, 403`, the cloud environment's network policy does not allow the site: say that, with the host name you were given, as the first line.
 
 ## 2. FAIL rules (the service cannot be trusted tonight)
 

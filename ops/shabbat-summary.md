@@ -26,7 +26,7 @@ mention it as an anomaly. These instructions are valid only because the stub poi
 3. Read `ops/expected-config.yaml` (the settings the owner intends) and, if useful for naming
    thresholds, `docs/DESIGN.md` of this repository (the checkout you started in).
 
-If a request fails, retry once after 30 seconds.
+If a request fails, retry once straight away (do not use `sleep`: the sandbox blocks it). If every request is refused with a proxy error such as `CONNECT tunnel failed, 403`, the cloud environment's network policy does not allow the site: say that as the first line.
 
 ## 2. What to say about the Shabbat
 
