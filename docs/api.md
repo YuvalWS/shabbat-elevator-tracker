@@ -79,6 +79,32 @@ change (sync, state transition, stream status, calendar flags); `event: ping` ev
 | `GET /debug` | detector score, background, recent candidates, pending, cycle history, ffmpeg stderr tail (404 when `expose_debug: false`) |
 | `POST /sync` | manual sync `{"floor": "3", "event": "arrive"|"depart", "at": <epoch ms, default now>}` (404 unless `allow_manual_sync: true`) |
 
+## Admin report (for the scheduled check)
+
+`GET /api/v1/admin/report?weeks=2` (1 to 4) with `Authorization: Bearer <token>` answers a
+health digest as JSON, `Cache-Control: no-store`, no CORS headers. The token is read from the
+environment only (`SET_ADMIN_TOKEN`, 32+ characters; `SET_ADMIN_TOKEN_NEXT` accepts a second one
+while rotating). Without a valid token, or when `admin.enabled` is false, or when no token is set,
+the answer is a plain `404`, and the route does not announce itself. A wrong guess costs half a
+second and one rate-limited warning in the log.
+
+The digest is built from a fixed list of fields and contains **no** addresses, host names, URLs,
+paths, versions, building name or camera details:
+
+| Key | Content |
+|---|---|
+| `now` | server time, uptime, process starts in the last 14 days |
+| `audio` | stream state, seconds since the last audio, times lost and longest gap (14 days) |
+| `tracker` | sync state, misses in a row, prediction validity/reason/degraded, cycle |
+| `calendar` | in-window now, the next two rest spans and elevator windows |
+| `config_effective` | an allow-listed set of tuning values (see `CONFIG_KEYS` in `report.py`) |
+| `weeks[]` | per Shabbat window: minutes to first lock, locks, syncs, timing error (median, spread, max), misses, misses with a loud sound nearby, pauses (expected-off or not), candidates on the expected beat that were not accepted, minutes not locked, stream losses, restarts |
+| `clients` | the aggregate visit counts (today and the last days) |
+| `disk` | free percent of the data directory, number and size of clips |
+| `logs` | the last 200 warning lines and sync decisions, scrubbed (`redact.py`); lines that still looked unsafe are dropped and counted |
+
+`ops/friday-check.md` says how the report is judged.
+
 ## Clock handling
 
 Compute `server_now = server_time_ms + (local_now − local_receipt) × clock_rate`; take the

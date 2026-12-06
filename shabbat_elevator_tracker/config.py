@@ -91,6 +91,9 @@ DEFAULTS: dict[str, Any] = {
     },
     "storage": {"data_dir": "/data", "event_log_days": 14, "save_clips": False},
     "diagnostics": {"slot_log": True, "clips": "off", "clip_days": 7},
+    # a read-only health digest for a scheduled check. Inert (404) unless the environment sets
+    # SET_ADMIN_TOKEN (32+ characters); the token is never read from this file
+    "admin": {"enabled": True},
     "logging": {"level": "INFO"},
 }
 
@@ -159,6 +162,10 @@ class Config:
     @property
     def diagnostics(self) -> dict:
         return self.raw["diagnostics"]
+
+    @property
+    def admin(self) -> dict:
+        return self.raw["admin"]
 
     @property
     def storage(self) -> dict:

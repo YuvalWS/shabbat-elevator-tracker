@@ -1095,3 +1095,22 @@ Changes made while implementing, with the reason:
   roughly 160 MB for a Shabbat in `all` mode. Real audio of the building: never commit.
 - The in-memory event list holds 3000 events (was 500) so the API reaches back further.
 
+## Admin report and the Friday check (added 2026-12)
+
+A scheduled cloud routine checks the tracker before Shabbat. It only reads; it has no shell and no
+key. Parts:
+
+- `GET /api/v1/admin/report` (`admin.py`, `report.py`): a digest from a fixed list of fields,
+  behind a bearer token that exists only in the environment (`SET_ADMIN_TOKEN`). No token, wrong
+  token, or `admin.enabled: false` all give the same plain 404. See `docs/api.md` for the fields.
+- `redact.py`: the only free text in the report is a tail of the service's own log lines
+  (`sync:` decisions, warnings). Known identifying strings (host name, audio host, building name,
+  paths, every secret in the environment) are replaced first, then URLs, addresses, MACs, paths,
+  tokens and versions; a line that still looks unsafe is dropped. Exception text is never kept,
+  only its type.
+- New events for it: `start` (process start), and `phase_error_s` on `candidate` events while
+  locked, so a sound on the beat that was not accepted can be counted.
+- `ops/friday-check.md` (what is healthy, the output, the handoff) and `ops/expected-config.yaml`
+  (what `config_effective` must say) are fetched by the routine from the repository on every run, so
+  changing the check is a commit. The routine itself is a stub holding only the site address and
+  the token.

@@ -254,11 +254,14 @@ class SyncEngine:
         t = cand.onset - self.p.offset_seconds
         verdict = "unmatched"
         via = None
+        phase_err = None  # seconds from the nearest expected stop, while locked
         self._pair_sim = None
         cand.ref_sim = similarity(cand.spectrum, self.ref_spectrum)
         if self.locked and self.last_anchor is not None:
             rel = t - self.last_anchor
             k = round(rel / self.cycle)
+            if k >= 1:
+                phase_err = rel - k * self.cycle
             slot = self._slot
             if (slot and self.source == "audio" and abs(t - slot[0]) < slot[1]
                     and abs(t - slot[0]) <= self.p.gate_seconds and not self._dissimilar(cand)):
@@ -323,6 +326,8 @@ class SyncEngine:
             extra["pair_sim"] = round(self._pair_sim, 3)
         if via:
             extra["via"] = via
+        if phase_err is not None:
+            extra["phase_error_s"] = round(phase_err, 2)
         self._emit("candidate", now, onset=cand.onset, duration=round(cand.duration, 2),
                    peak_db=round(cand.peak_db, 1), verdict=verdict, **extra)
         self._prune(now)

@@ -1,0 +1,37 @@
+# What `config_effective` in the admin report should say on the production machine.
+# `ops/friday-check.md` compares the report with this file: a difference is a FAIL, because
+# it means a setting did not reach the machine (this happened once: new thresholds were
+# committed but the container's own config still had the old ones).
+#
+# Only tuning values live here. No addresses, names, credentials or paths: this file is public.
+# Change it in the same commit that changes the intended setting.
+
+sync:
+  warn_after_missed: 3
+  pause_after_missed: 6
+  pause_after_missed_off: 1
+  expected_off:
+    - {from: "03:00", to: "06:00"}
+  gate_seconds: 8.0
+  sync_min_similarity: 0.80
+  confirm_min_similarity: 0.90
+  phase_accept_seconds: 3.0
+  phase_accept_duration_tolerance: 0.25
+  quick_lock: shabbat
+
+detector:
+  band_hz: [600, 2200]
+  threshold_db: 25.0
+  release_db: 15.0
+
+anchor:
+  sound_before_doors_close_seconds: 1.0
+
+diagnostics:
+  slot_log: true
+  clips: "all"     # during the first weeks of diagnosis; change to "misses" or "off" afterwards
+  clip_days: 7
+
+server:
+  count_clients: true
+  expose_debug: false

@@ -118,5 +118,10 @@ diagnostics:
                                  # kept in data_dir/clips, never commit it
   clip_days: 7                   # clips older than this are deleted
 
+admin:
+  enabled: true                  # the read-only report at /api/v1/admin/report; it answers 404 unless
+                                 # the environment sets SET_ADMIN_TOKEN (32+ characters). Never put the
+                                 # token in this file. See ops/friday-check.md
+
 logging:
   level: "INFO"

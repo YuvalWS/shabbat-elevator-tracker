@@ -10,8 +10,10 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .admin import AdminAuth, h_report
 from .calendar import iso
 from .clients import client_ip
+from .redact import LogRing, Scrubber, literals_from
 from .service import Service
 
 log = logging.getLogger(__name__)
@@ -37,7 +39,7 @@ def _cors_middleware(origins: list[str]):
                 resp = await handler(request)
             except web.HTTPException as e:
                 resp = e
-        if origin and (allow_all or origin in origins):
+        if origin and (allow_all or origin in origins) and not request.path.startswith("/api/v1/admin"):
             resp.headers["Access-Control-Allow-Origin"] = "*" if allow_all else origin
             resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
@@ -101,6 +103,8 @@ def create_app(service: Service) -> web.Application:
     app = web.Application(middlewares=[_cors_middleware(list(cfg.server["cors_origins"])), _revalidate_static,
                                        _count_clients_middleware(service)])
     app[SERVICE_KEY] = service
+    app["service"] = service
+    app["admin_auth"] = AdminAuth(cfg)
     r = app.router
     r.add_get("/api/v1/state", h_state)
     r.add_get("/api/v1/health", h_health)
@@ -109,6 +113,7 @@ def create_app(service: Service) -> web.Application:
     r.add_get("/api/v1/calendar", h_calendar)
     r.add_get("/api/v1/events", h_events)
     r.add_get("/api/v1/config/public", h_config)
+    r.add_get("/api/v1/admin/report", h_report)
     if cfg.server["expose_debug"]:
         r.add_get("/api/v1/debug", h_debug)
     if cfg.server["allow_manual_sync"]:
@@ -229,6 +234,11 @@ async def h_stream(request: web.Request) -> web.StreamResponse:
 async def run_server(service: Service) -> None:
     cfg = service.cfg
     app = create_app(service)
+    ring = None
+    if app["admin_auth"].active:  # keep a scrubbed tail of the log for the report
+        ring = LogRing(Scrubber(literals_from(cfg)))
+        service.log_ring = ring
+        logging.getLogger().addHandler(ring)
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=5.0)
     await runner.setup()
     site = web.TCPSite(runner, cfg.server["host"], int(cfg.server["port"]))
@@ -238,6 +248,8 @@ async def run_server(service: Service) -> None:
     try:
         await asyncio.Event().wait()
     finally:
+        if ring:
+            logging.getLogger().removeHandler(ring)
         service.begin_shutdown()
         await service.stop()
         await runner.cleanup()

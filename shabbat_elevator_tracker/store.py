@@ -103,5 +103,24 @@ class StateStore:
                 except OSError:
                     pass
 
+    def all_events(self, days: int = 14, now: float | None = None) -> list[dict]:
+        """Every stored event of the last `days` days, oldest first (from the files; memory if unwritable)."""
+        if not self.writable:
+            return list(self.events)
+        cutoff = time.strftime("%Y%m%d", time.gmtime((time.time() if now is None else now) - days * 86400))
+        out: list[dict] = []
+        for p in sorted(self.dir.glob("events-*.jsonl")):
+            if p.stem.split("-", 1)[1] < cutoff:
+                continue
+            try:
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    try:
+                        out.append(json.loads(line))
+                    except ValueError:
+                        pass
+            except OSError:
+                pass
+        return out
+
     def recent_events(self, limit: int = 100) -> list[dict]:
         return list(self.events)[-limit:][::-1]

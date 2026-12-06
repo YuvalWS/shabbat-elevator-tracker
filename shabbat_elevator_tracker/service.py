@@ -191,6 +191,7 @@ class Service:
 
     # ------------------------------------------------------------ loop
     async def start(self) -> None:
+        self.store.add_event({"type": "start", "at": self.clock.now()})
         self._tasks = [asyncio.create_task(self.ingest.run(), name="ingest"),
                        asyncio.create_task(self._ticker(), name="ticker")]
 

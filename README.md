@@ -141,6 +141,12 @@ Assistant in Docker to try it.
 `GET /api/v1/state` returns everything a client needs; `GET /api/v1/stream` pushes it
 (SSE). See [docs/api.md](docs/api.md).
 
+## Health check
+
+A scheduled cloud routine can check the service every Friday through a read-only, token-protected
+report (`docs/api.md`, "Admin report"). The instructions it follows are in `ops/`. The report
+holds no addresses, names, paths or versions. It stays off (404) until `SET_ADMIN_TOKEN` is set.
+
 ## Development
 
 ```bash
