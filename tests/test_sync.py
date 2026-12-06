@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from shabbat_elevator_tracker.detector import Candidate
+from shabbat_elevator_tracker.detector import Candidate, similarity
 from shabbat_elevator_tracker.sync import SyncEngine, SyncParams
 
 C = 404.4
@@ -109,10 +109,27 @@ def test_rejected_candidates_do_nothing():
     assert e.state == "searching"
 
 
-def test_dissimilar_pair_does_not_lock():
+OTHER = np.linspace(30, 1, 80).astype(np.float32)  # a different-sounding buzz (correlation -1)
+
+
+def test_dissimilar_pair_does_not_lock_when_phase_accept_is_off():
+    e, _ = new_engine(phase_accept_seconds=0)
+    run(e, [(T0, cand(T0)), (T0 + C, cand(T0 + C, spectrum=OTHER))], T0 + C + 30)
+    assert e.state == "provisional"
+
+
+def test_pair_on_the_beat_and_as_long_as_a_stop_locks_even_if_they_sound_different():
     e, _ = new_engine()
-    other = np.linspace(30, 1, 80).astype(np.float32)
-    run(e, [(T0, cand(T0)), (T0 + C, cand(T0 + C, spectrum=other))], T0 + C + 30)
+    run(e, [(T0, cand(T0)), (T0 + C + 1.0, cand(T0 + C + 1.0, spectrum=OTHER))], T0 + C + 30)
+    assert e.state == "locked"
+
+
+def test_dissimilar_pair_that_is_too_short_or_too_far_from_the_beat_does_not_lock():
+    e, _ = new_engine()
+    run(e, [(T0, cand(T0, dur=4.0)), (T0 + C, cand(T0 + C, dur=4.0, spectrum=OTHER))], T0 + C + 30)
+    assert e.state == "provisional"  # shorter than a stop (5 s)
+    e, _ = new_engine(phase_accept_seconds=1.5)
+    run(e, [(T0, cand(T0)), (T0 + C + 2.5, cand(T0 + C + 2.5, spectrum=OTHER))], T0 + C + 40)
     assert e.state == "provisional"
 
 
@@ -295,3 +312,43 @@ def test_the_off_period_starting_with_misses_already_counted_pauses_at_once():
     assert e.missed == 3 and e.state == "locked"
     e.tick(T0 + 4 * C, True, None, expected_off=True)  # no new miss, but the off hours begin
     assert e.state == "paused"
+
+
+def test_locked_buzz_on_the_beat_is_accepted_even_if_it_sounds_different():
+    e, evs = locked_then_silent()
+    onset = e.last_anchor + C + 2.0  # 2 s late, the usual length, a different spectrum
+    assert e.candidate(cand(onset, dur=7.2, spectrum=OTHER), onset + 10) == "sync"
+    sync = [x for x in evs if x["type"] == "sync"][-1]
+    assert sync["via"] == "phase" and sync["error_s"] == pytest.approx(2.0)
+    assert e.missed == 0 and e.state == "locked"
+    assert similarity(e.ref_spectrum, SPEC) == pytest.approx(1.0)  # one odd stop does not change the reference
+    cands = [x for x in evs if x["type"] == "candidate"][-1]
+    assert cands["ref_sim"] == pytest.approx(-1.0, abs=0.01) and cands["via"] == "phase"
+
+
+def test_locked_buzz_that_sounds_different_and_is_off_the_beat_or_wrong_length_is_not_accepted():
+    e, _ = locked_then_silent()
+    base = e.last_anchor + C
+    assert e.candidate(cand(base + 5.0, spectrum=OTHER), base + 15) == "unmatched"  # inside the gate, not on the beat
+    e, _ = locked_then_silent()
+    assert e.candidate(cand(base + 1.0, dur=3.0, spectrum=OTHER), base + 11) == "unmatched"  # not as long as a stop
+
+
+def test_a_similar_buzz_is_accepted_as_before_and_logs_its_similarity():
+    e, evs = locked_then_silent()
+    onset = e.last_anchor + C + 1.0
+    assert e.candidate(cand(onset), onset + 10) == "sync"
+    assert "via" not in [x for x in evs if x["type"] == "sync"][-1]
+    c = [x for x in evs if x["type"] == "candidate"][-1]
+    assert c["ref_sim"] == pytest.approx(1.0)
+
+
+def test_the_reference_follows_when_the_sound_keeps_being_different():
+    e, _ = locked_then_silent()
+    t = e.last_anchor
+    for _ in range(3):
+        t += C
+        e.candidate(cand(t, spectrum=OTHER), t + 10)
+    assert similarity(e.ref_spectrum, OTHER) == pytest.approx(1.0)
+    t += C
+    assert e.candidate(cand(t, spectrum=OTHER), t + 10) == "sync"

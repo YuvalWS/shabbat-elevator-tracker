@@ -163,3 +163,35 @@ async def test_state_persisted(tmp_path):
     svc2 = Service(svc.cfg, clock=clock, store=StateStore(tmp_path))
     assert svc2.sync.state == "locked"
     assert svc2.store.instance_id == svc.store.instance_id
+
+
+async def test_shutdown_does_not_wait_for_open_streams(tmp_path):
+    """systemd gives a stop only so long: an open /stream must not hold the process up."""
+    import socket
+
+    import aiohttp
+
+    from shabbat_elevator_tracker.server import run_server
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    svc, _ = make_service(tmp_path, host="127.0.0.1", port=port)
+    task = asyncio.create_task(run_server(svc))
+    async with aiohttp.ClientSession() as session:
+        for _ in range(50):  # wait until it listens
+            try:
+                r = await session.get(f"http://127.0.0.1:{port}/api/v1/stream")
+                break
+            except aiohttp.ClientConnectionError:
+                await asyncio.sleep(0.1)
+        else:
+            pytest.fail("server did not start")
+        await asyncio.wait_for(r.content.readline(), 5)  # the stream is open and delivering
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 10)
+        assert loop.time() - t0 < 4, "shutdown waited for the open stream"
+        r.close()

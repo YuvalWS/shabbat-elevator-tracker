@@ -15,6 +15,7 @@ EnvironmentFile=-/etc/shabbat-elevator-tracker/env
 ExecStart=/opt/shabbat-elevator-tracker/current/venv/bin/python -m shabbat_elevator_tracker serve
 Restart=always
 RestartSec=5
+TimeoutStopSec=20
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

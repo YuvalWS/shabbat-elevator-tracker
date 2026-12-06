@@ -67,6 +67,9 @@ sync:
   confirm_min_similarity: 0.90   # ... and sound alike
   confirm_max_duration_ratio: 1.6
   confirm_window_cycles: 3
+  phase_accept_seconds: 3.0      # a sound this close to the expected time, of the usual length, is
+                                 # accepted even if it sounds different (0 = judge by sound only)
+  phase_accept_duration_tolerance: 0.25
   quick_lock: shabbat            # predict from one stop that sounds like the learned one,
                                  # confirmed on the next round: shabbat (in the window), always, off
   warn_after_missed: 3           # missed stops in a row before the times are marked "approximate"

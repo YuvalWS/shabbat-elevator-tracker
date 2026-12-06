@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import numpy as np
+
 from .detector import Candidate, similarity
 from .model import timeline_from_config
 
@@ -50,6 +52,8 @@ class SyncParams:
     quick_lock: str = "shabbat"  # trust one stop: "shabbat" (in the window only), "always", "off"
     quick_lock_min_similarity: float = 0.95
     quick_lock_min_seconds: float = 5.0
+    phase_accept_seconds: float = 3.0  # on-phase within this and the usual length: accepted whatever it sounds like (0 = off)
+    phase_accept_duration_tolerance: float = 0.25
 
     @classmethod
     def from_config(cls, cfg) -> SyncParams:
@@ -80,6 +84,8 @@ class SyncParams:
             quick_lock=str(s.get("quick_lock", "shabbat")),
             quick_lock_min_similarity=float(s.get("quick_lock_min_similarity", 0.95)),
             quick_lock_min_seconds=float(s.get("quick_lock_min_seconds", 5.0)),
+            phase_accept_seconds=float(s.get("phase_accept_seconds", 3.0)),
+            phase_accept_duration_tolerance=float(s.get("phase_accept_duration_tolerance", 0.25)),
         )
 
 
@@ -136,6 +142,9 @@ class SyncEngine:
         # what this elevator's anchor sounds like (mean excess spectrum), learned from syncs
         self.ref_spectrum = None
         self._ref_vetoes = 0  # pairs that matched each other but not the reference sound
+        self.ref_duration: float | None = None  # how long the anchor sound usually lasts (seconds)
+        self._lowsim_streak = 0  # accepted on phase in a row although the sound differed from the reference
+        self._pair_sim: float | None = None  # best similarity between the candidate and a pending one
 
     # ---------------------------------------------------------------- helpers
     def _emit(self, kind: str, at: float, **data) -> None:
@@ -211,9 +220,17 @@ class SyncEngine:
             if ratio > self.p.confirm_max_duration_ratio:
                 continue
             sim = similarity(cand.spectrum, pend.spectrum)
-            if sim is not None and sim < self.p.confirm_min_similarity:
+            if sim is not None and (self._pair_sim is None or sim > self._pair_sim):
+                self._pair_sim = sim
+            # right on the beat, both as long as an elevator sound: no need to also sound alike
+            relaxed = (
+                self.p.phase_accept_seconds > 0 and err <= self.p.phase_accept_seconds
+                and min(cand.duration, pend.duration) >= self.p.quick_lock_min_seconds
+                and ratio <= 1 + self.p.phase_accept_duration_tolerance
+            )
+            if sim is not None and sim < self.p.confirm_min_similarity and not relaxed:
                 continue
-            if self.ref_spectrum is not None and self._ref_vetoes < 3:
+            if self.ref_spectrum is not None and self._ref_vetoes < 3 and not relaxed:
                 s1 = similarity(cand.spectrum, self.ref_spectrum)
                 s2 = similarity(pend.spectrum, self.ref_spectrum)
                 if (s1 is not None and s1 < self.p.confirm_min_similarity) or (
@@ -236,6 +253,9 @@ class SyncEngine:
             return verdict
         t = cand.onset - self.p.offset_seconds
         verdict = "unmatched"
+        via = None
+        self._pair_sim = None
+        cand.ref_sim = similarity(cand.spectrum, self.ref_spectrum)
         if self.locked and self.last_anchor is not None:
             rel = t - self.last_anchor
             k = round(rel / self.cycle)
@@ -253,11 +273,13 @@ class SyncEngine:
                 self._slot = (expected, abs(t - expected), cycle_before, prev_anchor, k0)
                 verdict = "sync"
             elif (k >= 1 and abs(rel - k * self.cycle) <= self.p.gate_seconds
-                  and not self._dissimilar(cand)):
+                  and (not self._dissimilar(cand) or self._usual_on_phase(cand, abs(rel - k * self.cycle)))):
                 expected = self.last_anchor + k * self.cycle
                 slot = (expected, abs(t - expected), self.cycle, self.last_anchor, k)
+                if self._dissimilar(cand):
+                    via = "phase"  # right on time and as long as always, but it did not sound like it
                 self._adapt(rel, k)
-                self._lock(t, now, "audio", "sync", error_s=round(t - expected, 2))
+                self._lock(t, now, "audio", "sync", error_s=round(t - expected, 2), **({"via": via} if via else {}))
                 self._slot = slot
                 verdict = "sync"
             elif k == 0 and abs(rel) <= self.p.gate_seconds:
@@ -292,12 +314,17 @@ class SyncEngine:
             else:
                 self.pending.append(_Pending(t, cand.duration, cand.spectrum))
                 verdict = "pending"
-        if verdict in ("sync", "lock", "rephase") and cand.spectrum is not None:
-            self._learn(cand.spectrum)
+        if verdict in ("sync", "lock", "rephase"):
+            self._learn_from(cand, via)
         cand.verdict = verdict
         self.recent.append(cand.as_dict())
+        extra = {} if cand.ref_sim is None else {"ref_sim": round(cand.ref_sim, 3)}
+        if self._pair_sim is not None:
+            extra["pair_sim"] = round(self._pair_sim, 3)
+        if via:
+            extra["via"] = via
         self._emit("candidate", now, onset=cand.onset, duration=round(cand.duration, 2),
-                   peak_db=round(cand.peak_db, 1), verdict=verdict)
+                   peak_db=round(cand.peak_db, 1), verdict=verdict, **extra)
         self._prune(now)
         self._set_state(now)
         return verdict
@@ -379,6 +406,32 @@ class SyncEngine:
         w = self.p.warn_after_missed
         return self.locked and w > 0 and self.missed >= w
 
+    def _usual_on_phase(self, cand: Candidate, err: float) -> bool:
+        """On the expected beat (within `phase_accept_seconds`) and as long as the anchor sound
+        usually is: strong enough evidence without also asking it to sound the same."""
+        p = self.p
+        if p.phase_accept_seconds <= 0 or self.ref_duration is None or err > p.phase_accept_seconds:
+            return False
+        return abs(cand.duration - self.ref_duration) <= p.phase_accept_duration_tolerance * self.ref_duration
+
+    def _learn_from(self, cand: Candidate, via: str | None) -> None:
+        """Update what the anchor sound is like (spectrum and length) from an accepted stop."""
+        d = float(cand.duration)
+        self.ref_duration = d if self.ref_duration is None else 0.8 * self.ref_duration + 0.2 * d
+        if cand.spectrum is None:
+            return
+        if via != "phase":
+            self._lowsim_streak = 0
+            self._learn(cand.spectrum)
+            return
+        # accepted on timing alone: keep the reference, unless this keeps happening (the sound
+        # in the building has changed), then take the new one
+        self._lowsim_streak += 1
+        if self._lowsim_streak >= 3:
+            self.ref_spectrum = np.array(cand.spectrum, dtype=np.float32)
+            self._lowsim_streak = 0
+            self._ref_vetoes = 0
+
     def _dissimilar(self, cand: Candidate) -> bool:
         if self.ref_spectrum is None or cand.spectrum is None:
             return False
@@ -386,8 +439,6 @@ class SyncEngine:
         return sim is not None and sim < self.p.sync_min_similarity
 
     def _learn(self, spectrum) -> None:
-        import numpy as np
-
         spec = np.asarray(spectrum, dtype=np.float32)
         self._ref_vetoes = 0
         if self.ref_spectrum is None or len(self.ref_spectrum) != len(spec) or (
@@ -436,6 +487,7 @@ class SyncEngine:
             "syncs_total": self.syncs_total,
             "ref_spectrum": [round(float(x), 2) for x in self.ref_spectrum]
             if self.ref_spectrum is not None else None,
+            "ref_duration": None if self.ref_duration is None else round(self.ref_duration, 2),
         }
 
     def restore(self, snap: dict, now: float) -> None:
@@ -445,7 +497,8 @@ class SyncEngine:
         try:
             times = [snap.get(k) for k in ("last_anchor", "last_sync_at", "locked_since", "paused_since")]
             if any(t is not None and float(t) > now + 60 for t in times):
-                snap = {"cycle": snap.get("cycle"), "ref_spectrum": snap.get("ref_spectrum")}
+                snap = {"cycle": snap.get("cycle"), "ref_spectrum": snap.get("ref_spectrum"),
+                        "ref_duration": snap.get("ref_duration")}
             self.cycle = self._clamp(float(snap.get("cycle") or self.cycle))
             self.last_anchor = snap.get("last_anchor")
             self.last_sync_at = snap.get("last_sync_at")
@@ -453,6 +506,8 @@ class SyncEngine:
             self.syncs_total = int(snap.get("syncs_total") or 0)
             if snap.get("ref_spectrum"):
                 self._learn(snap["ref_spectrum"])
+            if snap.get("ref_duration"):
+                self.ref_duration = float(snap["ref_duration"])
             if snap.get("locked") and self.last_anchor is not None and not self.is_stale(now):
                 self.locked = True
                 self.confirmed = bool(snap.get("confirmed", True))

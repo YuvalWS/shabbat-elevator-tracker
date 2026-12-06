@@ -16,6 +16,7 @@ class Candidate:
     peak_db: float
     mean_db: float
     similarity: float | None = None
+    ref_sim: float | None = None  # similarity to the learned anchor sound (set by the sync engine)
     rejected: str | None = None  # None = accepted; "short", "long", "signature"
     verdict: str | None = None  # filled by the sync engine (sync, lock, pending, unmatched, ...)
     spectrum: np.ndarray | None = None  # mean band excess during the event (not serialized)
@@ -32,6 +33,8 @@ class Candidate:
         }
         if self.similarity is not None:
             d["similarity"] = round(self.similarity, 3)
+        if self.ref_sim is not None:
+            d["ref_sim"] = round(self.ref_sim, 3)
         return d
 
 

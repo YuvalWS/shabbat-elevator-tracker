@@ -971,6 +971,14 @@ Changes made while implementing, with the reason:
   persisted in `state.json`). Locked syncs must correlate ≥ `sync.sync_min_similarity`
   (0.80) with it, and new pairs ≥ 0.90. If three timing-consistent pairs fail only the
   reference check, the reference is assumed outdated and the next pair may lock.
+- **Timing beats timbre when the sound is otherwise usual.** A sound that fails only the
+  similarity checks is still accepted when it is on the beat (within `phase_accept_seconds`,
+  3 s, of the expected time, or of the second stop of a pair, one cycle later) and its duration
+  is within `phase_accept_duration_tolerance` (25 %) of the learned one. The similarity numbers
+  made a real Friday's buzzes fail while their timing was right. Such syncs carry `via: phase`,
+  the reference is kept, and it is replaced only after three such syncs in a row. Every
+  candidate event now records `ref_sim` (to the reference), `pair_sim` (to its partner when
+  acquiring) and `via`.
 - **Best match in a slot.** If a sound inside the gate is followed by one closer to the
   expected time (a door slam 8 s before the elevator, seen at 02:25 in the reference
   recordings), the later one replaces the sync (`replaces` in the event).

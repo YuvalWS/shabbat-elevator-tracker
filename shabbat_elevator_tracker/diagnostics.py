@@ -45,7 +45,7 @@ def slot_report(hist: Iterable[tuple[float, float]], candidates: Iterable[dict],
         rep["peak_score_db"] = None  # no audio at all in the window (stream gap)
     rep["near"] = [
         {"offset_s": round(c["onset"] - centre, 1), "duration": c.get("duration"), "peak_db": c.get("peak_db"),
-         "similarity": c.get("similarity"), "rejected": c.get("rejected"), "verdict": c.get("verdict")}
+         "similarity": c.get("similarity"), "ref_sim": c.get("ref_sim"), "rejected": c.get("rejected"), "verdict": c.get("verdict")}
         for c in candidates if centre - gate - 20 <= c["onset"] <= centre + gate + 20
     ]
     return rep

@@ -209,9 +209,11 @@ async def h_stream(request: web.Request) -> web.StreamResponse:
     try:
         await resp.write(b"retry: 5000\n\n")
         await send("state", svc.state())
-        while True:
+        while not svc.closing:
             try:
                 await asyncio.wait_for(q.get(), timeout=15)
+                if svc.closing:
+                    break
                 while not q.empty():
                     q.get_nowait()
                 await send("state", svc.state())
@@ -227,7 +229,7 @@ async def h_stream(request: web.Request) -> web.StreamResponse:
 async def run_server(service: Service) -> None:
     cfg = service.cfg
     app = create_app(service)
-    runner = web.AppRunner(app, access_log=None)
+    runner = web.AppRunner(app, access_log=None, shutdown_timeout=5.0)
     await runner.setup()
     site = web.TCPSite(runner, cfg.server["host"], int(cfg.server["port"]))
     await service.start()
@@ -236,5 +238,6 @@ async def run_server(service: Service) -> None:
     try:
         await asyncio.Event().wait()
     finally:
+        service.begin_shutdown()
         await service.stop()
         await runner.cleanup()

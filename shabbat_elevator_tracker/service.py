@@ -60,6 +60,7 @@ class Service:
             on_day_end=lambda s: self.store.add_event({"type": "clients", "at": self.clock.now(), **s}),
         ) if cfg.server["count_clients"] else None
         self._subscribers: set[asyncio.Queue] = set()
+        self.closing = False  # set when the process is shutting down: live streams end
         self._last_sig = None
         self._tasks: list[asyncio.Task] = []
         self.candidates: deque[dict] = deque(maxlen=20)
@@ -159,6 +160,15 @@ class Service:
 
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subscribers.discard(q)
+
+    def begin_shutdown(self) -> None:
+        """End every open `/stream` now; otherwise the server waits for them to time out."""
+        self.closing = True
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait(None)
+            except asyncio.QueueFull:
+                pass  # it has items to read, and will see `closing` after them
 
     def _signature(self, now: float) -> tuple:
         valid, reason = self.sync.prediction_status(now)

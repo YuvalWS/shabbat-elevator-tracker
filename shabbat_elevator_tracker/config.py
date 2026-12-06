@@ -60,6 +60,8 @@ DEFAULTS: dict[str, Any] = {
         "quick_lock": "shabbat",
         "quick_lock_min_similarity": 0.95,
         "quick_lock_min_seconds": 5.0,
+        "phase_accept_seconds": 3.0,
+        "phase_accept_duration_tolerance": 0.25,
         "warn_after_missed": 3,
         "pause_after_missed": 6,
         "pause_after_missed_off": 1,
@@ -386,6 +388,8 @@ def validate(cfg: Config) -> None:
         errs.append("sync.warn_after_missed must be >= 0 (0 = never) and the pause thresholds >= 1")
     elif int(sy["warn_after_missed"]) > int(sy["pause_after_missed"]):
         errs.append("sync.warn_after_missed must not be larger than sync.pause_after_missed")
+    if float(sy["phase_accept_seconds"]) < 0 or not 0 <= float(sy["phase_accept_duration_tolerance"]) <= 1:
+        errs.append("sync.phase_accept_seconds must be >= 0 (0 = off) and phase_accept_duration_tolerance 0..1")
     off = sy.get("expected_off") or []
     sy["expected_off"] = off
     if not isinstance(off, list) or not all(
