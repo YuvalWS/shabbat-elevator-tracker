@@ -103,7 +103,9 @@ paths, versions, building name or camera details:
 | `disk` | free percent of the data directory, number and size of clips |
 | `logs` | the last 200 warning lines and sync decisions, scrubbed (`redact.py`); lines that still looked unsafe are dropped and counted |
 
-`ops/friday-check.md` says how the report is judged.
+`detail=1` adds `detail_last_window`: for the latest elevator window the state changes, locks, pauses, sync errors, every missed slot (with the loudest sound, the background and the candidates nearby), the candidates that were neither syncs nor duplicates, the stream changes and the names of the saved clips (numbers, times and file names only).
+
+`ops/friday-check.md` (Friday noon) and `ops/shabbat-summary.md` (Saturday 21:00) say how the report is used.
 
 ## Clock handling
 

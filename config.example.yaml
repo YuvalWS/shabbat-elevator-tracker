@@ -117,6 +117,9 @@ diagnostics:
                                  # (misses = the ones not heard). WARNING: real audio of the building,
                                  # kept in data_dir/clips, never commit it
   clip_days: 7                   # clips older than this are deleted
+  clip_max_mb: 300               # total size cap (0 = none): over it, the oldest "heard" clips go first,
+                                 # clips of missed stops last
+  clip_min_free_percent: 8       # no clips are written while less of the disk than this is free
 
 admin:
   enabled: true                  # the read-only report at /api/v1/admin/report; it answers 404 unless

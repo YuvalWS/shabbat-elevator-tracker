@@ -113,3 +113,25 @@ def test_config_allow_list_has_no_secrets_or_locations():
     flat = {k for ks in CONFIG_KEYS.values() for k in ks} | set(CONFIG_KEYS)
     for bad in ("source", "auth", "name", "latitude", "longitude", "timezone", "data_dir", "login_url", "password"):
         assert bad not in flat
+
+
+async def test_detail_lists_slots_candidates_and_clip_names(client, tmp_path):
+    svc = client.svc
+    ws = svc.calendar.current_span(T0 + 100).window_start
+    feed(svc, [
+        {"type": "slot", "at": ws + 900, "outcome": "missed", "expected": ws + 890, "missed": 1, "peak_score_db": 12.0,
+         "peak_offset_s": 3.0, "seconds_above_release": 0.2, "background_db": -100.0, "threshold_db": 25.0,
+         "near": [{"offset_s": 1.0, "duration": 6.5, "peak_db": 30.0, "ref_sim": 0.7, "verdict": "unmatched", "onset": 123.0}]},
+        {"type": "candidate", "at": ws + 910, "duration": 6.5, "peak_db": 30.0, "verdict": "unmatched", "ref_sim": 0.7,
+         "phase_error_s": 1.0},
+        {"type": "sync", "at": ws + 1300, "error_s": 0.5},
+    ])
+    (tmp_path / "clips").mkdir()
+    (tmp_path / "clips" / "20261107-131500-missed.wav").write_bytes(b"x")
+    (tmp_path / "clips" / "notes.wav").write_bytes(b"x")
+    rep = await (await client.get("/api/v1/admin/report?weeks=1&detail=1", headers=auth())).json()
+    d = rep["detail_last_window"]
+    assert d["missed_slots"][0]["near"][0]["ref_sim"] == 0.7 and "onset" not in d["missed_slots"][0]["near"][0]
+    assert d["other_candidates"][0]["phase_error_s"] == 1.0 and d["sync_errors_s"][0][1] == 0.5
+    assert d["clip_files"] == ["20261107-131500-missed.wav"]
+    assert "detail_last_window" not in await (await client.get("/api/v1/admin/report", headers=auth())).json()

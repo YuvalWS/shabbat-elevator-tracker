@@ -21,7 +21,7 @@ TZ = ZoneInfo("Asia/Jerusalem")
 
 
 def make(tmp_path, clips="all", **extra):
-    cfg = config_from_dict({"storage": {"data_dir": str(tmp_path)}, "diagnostics": {"clips": clips},
+    cfg = config_from_dict({"storage": {"data_dir": str(tmp_path)}, "diagnostics": {"clips": clips, "clip_min_free_percent": 0},
                             "audio": {"source": "rtsp://user:secret@cam.local/x"}, **extra})
     clock = ManualClock(T0)
     svc = Service(cfg, clock=clock, store=StateStore(tmp_path))
@@ -184,3 +184,37 @@ def test_clips_off_written_as_yaml_boolean_means_off():
     assert config_from_dict({"diagnostics": {"clips": False}}).diagnostics["clips"] == "off"
     with pytest.raises(ConfigError):
         config_from_dict({"diagnostics": {"clips": "sometimes"}})
+
+
+def _cfg(tmp_path, **dg):
+    from shabbat_elevator_tracker.config import config_from_dict
+    return config_from_dict({"storage": {"data_dir": str(tmp_path)}, "diagnostics": {"clips": "all", "clip_min_free_percent": 0, **dg}})
+
+
+def test_size_cap_drops_heard_clips_first_then_oldest(tmp_path):
+    import os
+
+    from shabbat_elevator_tracker.diagnostics import Diagnostics
+    d = Diagnostics(_cfg(tmp_path, clip_max_mb=0.003, clip_days=30), tmp_path, True)
+    d.dir.mkdir()
+    for i, name in enumerate(["a-heard", "b-missed", "c-heard", "d-missed"]):
+        p = d.dir / f"2026010{i + 1}-000000-{name.split('-')[1]}.wav"
+        p.write_bytes(b"x" * 1000)
+        os.utime(p, (1_000_000 + i, 1_000_000 + i))
+    assert d.purge(now=1_000_100) == 1  # 4 kB over a 3 kB cap: one clip goes
+    left = sorted(p.name for p in d.dir.glob("*.wav"))
+    assert "20260101-000000-heard.wav" not in left and len(left) == 3
+    d.max_bytes = 1500
+    d.purge(now=1_000_100)
+    assert [p.name for p in d.dir.glob("*.wav")] == ["20260104-000000-missed.wav"]
+
+
+def test_no_clips_when_the_disk_is_nearly_full(tmp_path):
+    import numpy as np
+
+    from shabbat_elevator_tracker.diagnostics import Diagnostics
+    d = Diagnostics(_cfg(tmp_path, clip_min_free_percent=99.9), tmp_path, True)
+    d.push_audio(0.0, np.zeros(16000 * 5, dtype=np.int16))
+    assert d.save_slot("missed", 0.0, 4.0, 2.0) is None and not list(d.dir.glob("*.wav"))
+    d.min_free = 0
+    assert d.save_slot("missed", 0.0, 4.0, 2.0) is not None

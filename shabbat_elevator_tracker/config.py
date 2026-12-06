@@ -90,7 +90,7 @@ DEFAULTS: dict[str, Any] = {
         "dev_clock_speed": 1.0,
     },
     "storage": {"data_dir": "/data", "event_log_days": 14, "save_clips": False},
-    "diagnostics": {"slot_log": True, "clips": "off", "clip_days": 7},
+    "diagnostics": {"slot_log": True, "clips": "off", "clip_days": 7, "clip_max_mb": 300, "clip_min_free_percent": 8},
     # a read-only health digest for a scheduled check. Inert (404) unless the environment sets
     # SET_ADMIN_TOKEN (32+ characters); the token is never read from this file
     "admin": {"enabled": True},
@@ -410,6 +410,8 @@ def validate(cfg: Config) -> None:
         errs.append("diagnostics.clips must be off, misses or all")
     if float(dg["clip_days"]) <= 0:
         errs.append("diagnostics.clip_days must be > 0")
+    if float(dg["clip_max_mb"]) < 0 or not 0 <= float(dg["clip_min_free_percent"]) < 100:
+        errs.append("diagnostics.clip_max_mb must be >= 0 (0 = no cap) and clip_min_free_percent 0-99")
 
     if errs:
         raise ConfigError("invalid configuration:\n  - " + "\n  - ".join(errs))

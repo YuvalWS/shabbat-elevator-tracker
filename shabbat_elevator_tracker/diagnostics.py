@@ -13,6 +13,7 @@ Clips are real audio of the building: they stay in the data directory, never in 
 from __future__ import annotations
 
 import logging
+import shutil
 import time
 import wave
 from collections import deque
@@ -57,6 +58,9 @@ class Diagnostics:
         self.slot_log = bool(d["slot_log"])
         self.mode = str(d["clips"])  # off | misses | all
         self.clip_days = float(d["clip_days"])
+        self.max_bytes = float(d["clip_max_mb"]) * 1e6  # 0 = no cap
+        self.min_free = float(d["clip_min_free_percent"])
+        self._warned_full = False
         self.legacy = bool(cfg.storage.get("save_clips"))  # every candidate, at any time (development)
         self.sr = int(cfg.audio["sample_rate"])
         self.tz = ZoneInfo(cfg.calendar["timezone"])
@@ -82,7 +86,22 @@ class Diagnostics:
         while self._buf and self._buf[0][0] < end - BUFFER_SECONDS:
             self._buf.popleft()
 
+    def _disk_ok(self) -> bool:
+        """Clips must never fill the disk the service itself runs on."""
+        try:
+            self.dir.parent.mkdir(parents=True, exist_ok=True)
+            u = shutil.disk_usage(self.dir.parent)
+        except OSError:
+            return True
+        ok = 100.0 * u.free / u.total >= self.min_free
+        if not ok and not self._warned_full:
+            log.warning("clips paused: less than %g%% of the disk is free", self.min_free)
+        self._warned_full = not ok
+        return ok
+
     def _write(self, path: Path, t0: float, t1: float) -> Path | None:
+        if not self._disk_ok():
+            return None
         try:
             parts = [x for t, x in self._buf if t0 <= t <= t1]
             if not parts:
@@ -115,11 +134,26 @@ class Diagnostics:
             return 0
         cutoff = (time.time() if now is None else now) - self.clip_days * 86400
         gone = 0
+        kept: list[tuple[float, int, Path]] = []
         for p in self.dir.glob("*.wav"):
             try:
-                if p.stat().st_mtime < cutoff:
+                st = p.stat()
+                if st.st_mtime < cutoff:
                     p.unlink()
                     gone += 1
+                else:
+                    kept.append((st.st_mtime, st.st_size, p))
             except OSError:
                 pass
+        if self.max_bytes:  # over the size cap: the oldest ordinary (heard) clips go first, then the oldest of the rest
+            total = sum(size for _m, size, _p in kept)
+            for _m, size, p in sorted(kept, key=lambda k: (not k[2].name.endswith("-heard.wav"), k[0])):
+                if total <= self.max_bytes:
+                    break
+                try:
+                    p.unlink()
+                    total -= size
+                    gone += 1
+                except OSError:
+                    pass
         return gone

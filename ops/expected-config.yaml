@@ -31,6 +31,8 @@ diagnostics:
   slot_log: true
   clips: "all"     # during the first weeks of diagnosis; change to "misses" or "off" afterwards
   clip_days: 7
+  clip_max_mb: 300
+  clip_min_free_percent: 8
 
 server:
   count_clients: true

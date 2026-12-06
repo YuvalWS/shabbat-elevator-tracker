@@ -10,6 +10,7 @@ log lines, scrubbed by `redact.Scrubber`. Whoever reads the report treats it as 
 
 from __future__ import annotations
 
+import re
 import shutil
 import statistics
 from pathlib import Path
@@ -28,7 +29,7 @@ CONFIG_KEYS = {
     "anchor": ["floor", "sound_before_doors_close_seconds", "offset_seconds"],
     "elevator": ["cycle_seconds", "dwell_seconds"],
     "calendar": ["elevator_window", "israel", "candle_lighting_minutes", "havdalah_minutes"],
-    "diagnostics": ["slot_log", "clips", "clip_days"],
+    "diagnostics": ["slot_log", "clips", "clip_days", "clip_max_mb", "clip_min_free_percent"],
     "server": ["count_clients", "expose_debug", "allow_manual_sync"],
 }
 
@@ -121,6 +122,50 @@ def week_summary(span, events: list[dict], now: float, gate: float, threshold_db
     }
 
 
+MAX_ITEMS = 250
+_CLIP = re.compile(r"^\d{8}-\d{6}-(?:missed|heard)\.wav$")
+
+
+def detail_for(span, events: list[dict], now: float, data_dir: Path) -> dict:
+    """What happened in one window, event by event (numbers only), for finding out why."""
+    ws, end = span.window_start, min(span.window_end, now)
+    inside = [e for e in events if ws <= e.get("at", 0) <= end]
+    cap = lambda xs: xs[:MAX_ITEMS]  # noqa: E731
+    r1 = lambda x: None if x is None else round(float(x), 1)  # noqa: E731
+    near_keys = ("offset_s", "duration", "peak_db", "similarity", "ref_sim", "rejected", "verdict")
+    slots = [{"at": iso(e["at"]), "expected": iso(e.get("expected")), "missed_in_a_row": e.get("missed"),
+              "peak_score_db": e.get("peak_score_db"), "peak_offset_s": e.get("peak_offset_s"),
+              "seconds_above_release": e.get("seconds_above_release"), "background_db": e.get("background_db"),
+              "threshold_db": e.get("threshold_db"),
+              "near": [{k: n.get(k) for k in near_keys} for n in (e.get("near") or [])[:6]]}
+             for e in inside if e.get("type") == "slot" and e.get("outcome") == "missed"]
+    cand = [{"at": iso(e["at"]), "duration": e.get("duration"), "peak_db": e.get("peak_db"), "verdict": e.get("verdict"),
+             "ref_sim": e.get("ref_sim"), "pair_sim": e.get("pair_sim"), "phase_error_s": e.get("phase_error_s"),
+             "via": e.get("via")}
+            for e in inside if e.get("type") == "candidate" and e.get("verdict") not in ("sync", "duplicate")]
+    clips = []
+    try:
+        for p in sorted((Path(data_dir) / "clips").glob("*.wav")):
+            if _CLIP.match(p.name):
+                clips.append(p.name)
+    except OSError:
+        pass
+    return {
+        "states": cap([{"at": iso(e["at"]), "from": e.get("from"), "to": e.get("to")}
+                       for e in inside if e.get("type") == "transition"]),
+        "locks": cap([{"at": iso(e["at"]), "kind": e["type"], "source": e.get("source"), "confirmed": e.get("confirmed", True)}
+                      for e in inside if e.get("type") in ("lock", "rephase", "unlock")]),
+        "pauses": cap([{"at": iso(e["at"]), "missed": e.get("missed"), "expected_off": e.get("expected_off")}
+                       for e in inside if e.get("type") == "pause"]),
+        "sync_errors_s": cap([[r1((e["at"] - ws) / 60), e["error_s"]] for e in inside
+                              if e.get("type") == "sync" and e.get("error_s") is not None]),
+        "missed_slots": cap(slots),
+        "other_candidates": cap(cand),
+        "stream": cap([{"at": iso(e["at"]), "state": e.get("state")} for e in inside if e.get("type") == "stream"]),
+        "clip_files": clips[-MAX_ITEMS:],
+    }
+
+
 def disk_info(data_dir: Path) -> dict:
     out: dict = {"free_percent": None, "clips": 0, "clips_mb": 0.0}
     try:
@@ -138,7 +183,7 @@ def disk_info(data_dir: Path) -> dict:
     return out
 
 
-def build_report(svc, weeks: int = 2, now: float | None = None) -> dict:
+def build_report(svc, weeks: int = 2, now: float | None = None, detail: bool = False) -> dict:
     now = svc.clock.now() if now is None else now
     weeks = max(1, min(4, int(weeks)))
     cfg = svc.cfg
@@ -155,7 +200,7 @@ def build_report(svc, weeks: int = 2, now: float | None = None) -> dict:
     ring = getattr(svc, "log_ring", None)
     log_lines, log_dropped = ring.tail(LOG_LINES) if ring else ([], 0)
     clients = svc.clients.snapshot() if svc.clients else None
-    return {
+    out = {
         "report_version": REPORT_VERSION,
         "now": {
             "server_time": iso(now),
@@ -190,3 +235,6 @@ def build_report(svc, weeks: int = 2, now: float | None = None) -> dict:
         "disk": disk_info(svc.store.dir),
         "logs": {"lines": log_lines, "dropped_as_unsafe": log_dropped},
     }
+    if detail and spans:
+        out["detail_last_window"] = detail_for(spans[-1], events, now, svc.store.dir)
+    return out

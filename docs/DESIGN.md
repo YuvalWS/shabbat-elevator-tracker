@@ -1114,3 +1114,9 @@ key. Parts:
   (what `config_effective` must say) are fetched by the routine from the repository on every run, so
   changing the check is a commit. The routine itself is a stub holding only the site address and
   the token.
+
+**Clip retention.** Clips (`data_dir/clips`) are deleted after `clip_days` (7). On top of that
+`clip_max_mb` (300) caps their total size: over it the oldest `-heard` clips go first, then the oldest
+of the rest (the clips of missed stops are what diagnosis needs). `clip_min_free_percent` (8) stops
+writing clips while the disk is nearly full, so clips can never starve the service. Checked hourly
+and before each write.

@@ -78,5 +78,6 @@ async def h_report(request: web.Request) -> web.Response:
     except ValueError:
         weeks = 2
     svc = app["service"]
-    return web.Response(text=json.dumps(build_report(svc, weeks), ensure_ascii=False, default=str),
+    detail = request.query.get("detail") in ("1", "true")
+    return web.Response(text=json.dumps(build_report(svc, weeks, detail=detail), ensure_ascii=False, default=str),
                         content_type="application/json", headers={"Cache-Control": "no-store"})

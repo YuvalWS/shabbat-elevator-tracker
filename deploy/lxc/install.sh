@@ -138,6 +138,7 @@ PKGS="python3 python3-venv python3-pip ffmpeg git ca-certificates tzdata curl"
 if ! dpkg -s $PKGS >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq $PKGS >/dev/null
+  apt-get clean   # the downloaded .deb files are not needed again (hundreds of MB with ffmpeg)
 fi
 
 PYV=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
