@@ -122,7 +122,10 @@ without the internet.
    storage.
 4. Leave it plugged in with the screen on (it keeps the screen awake itself), automatic
    updates off, and battery optimisation off for Chrome. If the tab is closed or Android kills
-   it, nothing restarts it, so test one full Shabbat before relying on it.
+   it, nothing restarts it, so test one full Shabbat before relying on it. The phone listens only
+   while the app is in front with the screen on: in the background Android gives it silence, so
+   the app closes the microphone there (no battery spent if it is left open after Shabbat) and
+   opens it again when it is back in front.
 
 In phone mode the header shows what the phone is doing ("Listening", "Learning 34/60 min",
 "Microphone off"; amber or red when it needs help). Tapping it opens the phone panel (also in

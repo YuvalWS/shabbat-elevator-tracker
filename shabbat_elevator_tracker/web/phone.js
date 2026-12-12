@@ -124,8 +124,16 @@ export class LocalApiClient {
     }
     await this.run(this.config);
     this.watchdog = setInterval(() => this._watch(), 5000);
-    // the page may be closed or reloaded after this: save what the tracker knows
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.send("save"); });
+    // In the background (another app in front, the screen off) Android gives Chrome silence and
+    // freezes the page, so nothing is tracked there anyway: close the microphone and the audio
+    // engine so a phone left like this after Shabbat does not spend its battery, and open them
+    // again when the app is in front. Also save what the tracker knows: it may be closed next.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        this.send("save");
+        this._pause();
+      } else this._resume();
+    });
     window.addEventListener("pagehide", () => this.send("save"));
     if (lsGet(OFFER_INSTALL_KEY)) this.panel.offerInstall();
   }
@@ -239,6 +247,23 @@ export class LocalApiClient {
     this.source = this.node = this.stream = this.testEl = null;
   }
 
+  _pause() {
+    if (this.paused || !this.ctx || this.testEl) return; // a test recording plays on (PC testing)
+    this.paused = true;
+    this._stopAudio();
+    this.mic = { state: "paused", detail: "" };
+    this.ctx.suspend().catch(() => {});
+  }
+
+  async _resume() {
+    if (!this.paused) return;
+    this.paused = false;
+    // the frozen worker answers again in a moment: do not take its silence for a crash
+    this.lastContact = this.lastChunkAt = Date.now();
+    try { await this.ctx.resume(); } catch { /* needs a tap: the page asks for one */ }
+    await this._startAudio();
+  }
+
   async tapToStart() {
     try { await this.ctx.resume(); } catch { /* ignore */ }
     this.panel.needTap(this.ctx.state !== "running");
@@ -255,6 +280,7 @@ export class LocalApiClient {
       this._startWorker(this.config, this.ctx.sampleRate);
     }
     // no audio for a while: open the microphone again (allowed without a tap once granted)
+    if (this.paused) return;
     if (this.ctx && this.ctx.state === "running" && this.mic.state !== "test" && this.mic.state !== "blocked"
         && now - this.lastChunkAt > AUDIO_SILENCE_MS && now - (this.audioRestartAt || 0) > AUDIO_SILENCE_MS) {
       this.audioRestartAt = now;

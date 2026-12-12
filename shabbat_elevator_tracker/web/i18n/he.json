@@ -282,6 +282,7 @@
  "phone.mic.test": "הקלטת בדיקה",
  "phone.mic.blocked": "אין הרשאה",
  "phone.mic.lost": "נעצר",
+ "phone.mic.paused": "כבוי כשהאפליקציה ברקע",
  "phone.mic.last_audio": "צליל לפני {s} שנ׳",
  "phone.mic.processing": "הטלפון עדיין מעבד את הצליל ({what}); ייתכן שזמזום יוחמץ.",
  "phone.mic.blocked_help": "אשרו את המיקרופון לאתר הזה (סמל המנעול ליד הכתובת), ואז טענו מחדש.",

@@ -282,6 +282,7 @@
  "phone.mic.test": "Test recording",
  "phone.mic.blocked": "Not allowed",
  "phone.mic.lost": "Stopped",
+ "phone.mic.paused": "Off while the app is in the background",
  "phone.mic.last_audio": "sound {s} s ago",
  "phone.mic.processing": "The phone still processes the sound ({what}); a buzz may be missed.",
  "phone.mic.blocked_help": "Allow the microphone for this site (the lock icon next to the address), then reload.",

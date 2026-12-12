@@ -1204,6 +1204,12 @@ runs everything; nothing is sent out.
   buzz at 2.6-3.4 kHz is learned from the first hour, then tracked); `tools/pyodide_smoke.mjs`
   runs the same scenario (`tools/phone_smoke.py`) inside Pyodide in Node and checks it matches
   CPython exactly.
+- **Background:** a test (Android 13, Chrome) showed Android silences the microphone of a
+  background app and Chrome freezes the page (no chunks, timers stopped), while the recording stays
+  open. So on `visibilitychange` to hidden the page saves, stops the tracks and suspends the
+  `AudioContext`; back in front it resumes them (no tap needed once granted) and gives the frozen
+  worker a fresh grace period before the watchdog may restart it. The gap is handled like any
+  audio gap.
 - **Known limits:** a tab Android kills is not restarted (an installed page restarts its audio
   after a reload without a tap; a plain tab needs one); the anchor floor visited twice per
   round is not handled (as on the server).

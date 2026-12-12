@@ -282,6 +282,7 @@
  "phone.mic.test": "Enregistrement de test",
  "phone.mic.blocked": "Non autorisé",
  "phone.mic.lost": "Arrêté",
+ "phone.mic.paused": "Coupé quand l'application est en arrière-plan",
  "phone.mic.last_audio": "son il y a {s} s",
  "phone.mic.processing": "Le téléphone traite encore le son ({what}) ; un bourdonnement peut être manqué.",
  "phone.mic.blocked_help": "Autorisez le micro pour ce site (le cadenas à côté de l'adresse), puis rechargez.",
