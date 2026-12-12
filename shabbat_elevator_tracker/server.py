@@ -118,6 +118,7 @@ def create_app(service: Service) -> web.Application:
         r.add_get("/api/v1/debug", h_debug)
     if cfg.server["allow_manual_sync"]:
         r.add_post("/api/v1/sync", h_sync)
+    r.add_get("/phone/tracker.zip", h_phone_bundle)
     root = web_root(cfg)
     if root and root.exists():
         async def index(_req):
@@ -126,6 +127,17 @@ def create_app(service: Service) -> web.Application:
         r.add_get("/", index)
         r.add_static("/", root, show_index=False, append_version=False)
     return app
+
+
+async def h_phone_bundle(request: web.Request) -> web.Response:
+    """The tracker's Python code for a phone running it in the browser (web/phone.js)."""
+    from .phonebundle import bundle
+
+    data, etag = bundle()
+    headers = {"ETag": etag, "Cache-Control": "no-cache", "CDN-Cache-Control": "no-store"}
+    if request.headers.get("If-None-Match") == etag:
+        return web.Response(status=304, headers=headers)
+    return web.Response(body=data, content_type="application/zip", headers=headers)
 
 
 async def h_state(request: web.Request) -> web.Response:
@@ -150,11 +162,7 @@ async def h_calendar(request: web.Request) -> web.Response:
         days = max(1, min(400, int(request.query.get("days", "30"))))
     except ValueError:
         return _json({"error": "bad_days"}, 400)
-    now = svc.clock.now()
-    if not svc.calendar.enabled:
-        return _json({"enabled": False, "spans": [], "server_time": iso(now)})
-    return _json({"enabled": True, "server_time": iso(now),
-                  "spans": [s.as_dict() for s in svc.calendar.spans(now, days)]})
+    return _json(svc.calendar_view(days))
 
 
 async def h_events(request: web.Request) -> web.Response:
@@ -163,11 +171,7 @@ async def h_events(request: web.Request) -> web.Response:
         limit = max(1, min(1000, int(request.query.get("limit", "100"))))
     except ValueError:
         return _json({"error": "bad_limit"}, 400)
-    evs = svc.store.recent_events(limit)
-    if not svc.debug:
-        evs = [e for e in evs if e.get("type") not in ("candidate", "clients", "slot")]
-        evs = [{k: v for k, v in e.items() if k != "error"} for e in evs]
-    return _json({"events": [e | {"at_iso": iso(e.get("at"))} for e in evs]})
+    return _json(svc.events_view(limit))
 
 
 async def h_config(request: web.Request) -> web.Response:

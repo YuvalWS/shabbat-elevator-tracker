@@ -102,6 +102,93 @@ from environment variables, never from the config file, and never logged:
 Recordings are private: keep them out of version control (this repository refuses to
 push audio files; enable the hook with `git config core.hooksPath tools/git-hooks`).
 
+## A phone as the whole tracker (no server)
+
+A spare Android phone with Chrome can be the tracker by itself: it listens with its own
+microphone, runs the same Python code in the browser (Pyodide, WebAssembly) and shows the
+prediction on its own screen. Nothing is sent anywhere, and after the first load it works
+without the internet.
+
+1. Open the generic site (below) on the phone, or `https://<your server>/?phone=1` (any copy of
+   this server works: it only serves the code), and choose **Set up this phone**. HTTPS is needed
+   for the microphone.
+2. Enter the building: floors, route, the floor the phone is on, and the calendar location; or
+   **Import** a config or a backup. A config is checked before it is saved: a mistake is listed
+   and nothing changes. The elevator's sound is **not** assumed: the phone learns the cycle, the
+   buzz's frequency band and its level from the first hour it hears the elevator run, and shows
+   "learning" until then. (To skip that, give `detector.band_hz` from `calibrate`.)
+3. Right after the first setup the page offers **Add to home screen**: an installed page opens
+   full screen, starts its audio again after a reload without a tap, and the browser keeps its
+   storage.
+4. Leave it plugged in with the screen on (it keeps the screen awake itself), automatic
+   updates off, and battery optimisation off for Chrome. If the tab is closed or Android kills
+   it, nothing restarts it, so test one full Shabbat before relying on it.
+
+In phone mode the header shows what the phone is doing ("Listening", "Learning 34/60 min",
+"Microphone off"; amber or red when it needs help). Tapping it opens the phone panel (also in
+Settings): status with a level meter, the elevator sound (learning progress, or what was
+learned), the building, the files, and *Stop using this phone as the listener*. It follows the
+page's language, Hebrew included.
+
+**Files.** Each one can be exported to the phone's Downloads, and most can be imported back
+(each import is checked; a file that does not fit is refused and nothing changes):
+
+| File | Export | Import |
+|---|---|---|
+| Building config (`elevator-config.yaml`) | yes | yes |
+| Learned sound (`learned-sound.json`: cycle, band, threshold) | yes | yes, no learning again |
+| Config with the learned sound (`learned-config.yaml`) | yes | as the building config |
+| Event log (`.jsonl`, two weeks) | yes | no |
+| Full backup (`.zip`: all of the above, the learning reports and band features) | yes | yes |
+
+Settings never travel in the URL: only `?phone=1` and `?api=` do.
+
+**Tuning without listening to the building.** The phone never keeps audio. For tuning on a PC:
+
+- every learning attempt keeps its full `calibrate` report (cycle, the buzz's band, level,
+  duration, similarity, route fit; the last 20 attempts);
+- the config with the learned sound has what was learned written in as constants
+  (`detector.band_hz`, thresholds, `cycle_seconds`, travel times). Import it, or use it on a
+  server, and nothing is learned again;
+- with `phone.feature_log: spectra` the phone also keeps the band levels it computed: 100 Hz
+  bands up to 4 kHz, ten per second, for the last `feature_log_hours` (36 by default). That is
+  enough to re-run the analysis, though not to play anything back;
+- the full backup has all of it plus the event log. On the PC:
+  `python -m shabbat_elevator_tracker calibrate --features elevator-backup-<date>.zip`
+  analyses it like recordings (the zip's config is used unless `--config` is given).
+
+**A quiet buzz.** A phone inside a flat hears the buzz through the door. Learning looks for the
+cycle in the whole 0.3-4 kHz range and, if nothing repeats there, in the loudest single band; it
+looks for the buzz among sounds 25 dB over the background and, if that finds too few, 20 and
+then 15 dB. In tests a buzz 11 dB over the background in its own band is still learned. The
+learning report says where it was found.
+
+Other phone-only settings (`phone:` in the config): `learn_min_minutes` (60),
+`learn_every_minutes` (30) and `min_cycle_seconds` (90).
+
+**Limit:** if the elevator stops at the phone's floor twice per round (up and down), the
+tracker follows one of the two sounds and may lock on the other; place the phone where only
+one visit buzzes, or check the first Shabbat's event log.
+
+A browser that has never reached its server (a first visit to a page without one, or a wrong
+address) is asked, after 8 seconds, where the times should come from: a server address, or this
+phone as the listener. A page with no server at all (the generic site) asks at once. A device
+that has reached its server before, or has a floor chosen, is never asked: if its server drops
+out (say during Shabbat) it only shows "server unreachable".
+
+### Two sites
+
+- **A building's own server** serves its page and its API together (`https://<your server>/`),
+  always at the same version. Its residents use that address.
+- **The generic site** (GitHub Pages, built by `.github/workflows/pages.yml`) is the same page
+  with no default server, for a building whose phone is the listener, or for choosing any server:
+  `https://<pages address>/?api=https://<your server>` opens it on that server and remembers it.
+  It is deployed only from a version tag (`git tag v0.2.0 && git push --tags`) or by hand, and
+  never from Friday 12:00 to Saturday night (Israel time; `tools/shabbat_guard.py`), because a
+  phone that restarts during Shabbat loads the site's files again. To enable it: repository
+  *Settings → Pages → Source: GitHub Actions*; a custom domain is set there too (not in a
+  `CNAME` file). `python tools/build_site.py _site` builds it locally.
+
 ## Keeping the screen on
 
 The web client keeps the screen awake while it is open:

@@ -88,12 +88,48 @@ def cmd_record(args) -> int:
     return rec.run()
 
 
-def cmd_calibrate(args) -> int:
-    cfg = _load(args)
-    from .calibrate import calibrate, format_report, write_suggestion
+def _phone_export(path: str, want_config: bool):
+    """(feature segments, config) from a phone's tuning zip (or an unpacked folder of it)."""
+    import zipfile
 
-    rep = calibrate(args.directory, cfg, progress=not args.quiet, fit=not args.no_fit,
-                    fit_overrides=args.fit_dwell_overrides)
+    from .config import config_from_dict
+    from .embedded import parse_user_config
+
+    p = Path(path)
+    if p.is_dir():
+        files = {f.relative_to(p).as_posix(): f.read_bytes() for f in p.rglob("*") if f.is_file()}
+    else:
+        with zipfile.ZipFile(p) as z:
+            files = {n: z.read(n) for n in z.namelist()}
+    segs = sorted((n, b) for n, b in files.items() if n.startswith("features/") and n.endswith(".npz"))
+    cfg = None
+    if want_config and "config.yaml" in files:
+        raw = parse_user_config(files["config.yaml"].decode("utf-8"))
+        raw.pop("phone", None)
+        cfg = config_from_dict(raw)
+    return segs, cfg
+
+
+def cmd_calibrate(args) -> int:
+    from .calibrate import calibrate, calibrate_features, format_report, write_suggestion
+
+    if args.features:
+        # a phone's tuning data: band features instead of recordings (no audio involved)
+        from .embedded import load_feature_segments
+
+        segs, cfg = _phone_export(args.directory, want_config=not args.config)
+        cfg = cfg or _load(args)
+        try:
+            feat = load_feature_segments(segs)
+        except (FileNotFoundError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        rep = calibrate_features(feat, cfg, fit=not args.no_fit, fit_overrides=args.fit_dwell_overrides,
+                                 lag_min=args.min_cycle_seconds)
+    else:
+        cfg = _load(args)
+        rep = calibrate(args.directory, cfg, progress=not args.quiet, fit=not args.no_fit,
+                        fit_overrides=args.fit_dwell_overrides)
     text = format_report(rep, cfg.calendar["timezone"])
     print(text)
     out = Path(args.output)
@@ -194,6 +230,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-fit", action="store_true", help="skip the route timing fit")
     s.add_argument("--fit-dwell-overrides", action="store_true",
                    help="also fit dwell_overrides (default: use the configured dwell times)")
+    s.add_argument("--features", action="store_true",
+                   help="DIRECTORY is a phone's tuning zip (phone.feature_log: spectra), not recordings; "
+                        "its config.yaml is used unless --config is given")
+    s.add_argument("--min-cycle-seconds", type=int, default=90,
+                   help="with --features: shortest cycle searched (default 90, as on the phone)")
     s.add_argument("--quiet", "-q", action="store_true")
     s.set_defaults(func=cmd_calibrate)
 

@@ -1120,3 +1120,90 @@ key. Parts:
 of the rest (the clips of missed stops are what diagnosis needs). `clip_min_free_percent` (8) stops
 writing clips while the disk is nearly full, so clips can never starve the service. Checked hourly
 and before each write.
+
+## Phone mode: a phone as the whole tracker (added 2026-12)
+
+For a building with no server (the plan: `docs/plans/android-phone.md`, local). Chrome on Android
+runs everything; nothing is sent out.
+
+- **Audio:** `getUserMedia` with gain control, noise suppression and echo cancellation off,
+  into an `AudioContext` at 16 kHz and an AudioWorklet (`web/phone-worklet.js`) that cuts 0.5 s
+  Int16 chunks and stamps each with the wall-clock time of its first sample, on the audio thread.
+  When the audio clock and the wall clock drift more than 0.5 s apart it starts a new session.
+- **Engine:** a module Web Worker (`web/phone-worker.js`) loads Pyodide (pinned version) from
+  jsDelivr and this package from `GET /phone/tracker.zip` (`phonebundle.py`), and runs
+  `embedded.Phone`: a `Service` with `audio.source: push` (`ingest.PushIngest`: no ffmpeg; the
+  stream counts as lost after `stall_seconds` without a chunk). `/data` is IDBFS (IndexedDB),
+  synced every minute. The page talks to it through `web/phone.js` `LocalApiClient`, which has
+  the `ApiClient` surface, so `app.js` renders unchanged. Forced on the phone: no clips, no
+  visitor counting, no manual sync, no admin report.
+- **An unknown sound:** the reference building's buzz is not assumed. Until the config names
+  `detector.band_hz`, or a learned result exists, the pipeline has no sync engine (nothing is
+  predicted, the reason is `learning`) and keeps the 0-4 kHz band features of the last 4 hours
+  (`FeatureBuffer`, float16, about 3 MB per hour). Once an hour is kept, and every 30 minutes
+  after, it runs `calibrate_features` (the `calibrate` analysis, split from reading WAVs, with
+  cycles from 90 s) on them. The result is applied only if it is clear: at least 10 sounds on
+  the cycle, a cycle spread of at most 2 s, and the sounds alike (min similarity 0.75). Then the
+  cycle, band, threshold and release (and the travel times, if the route fit matched 3+ floors
+  within 3 s) go to `learned.json` and the service is rebuilt with them. No spectral signature is
+  applied: the sync engine learns its own reference sound. "Forget the learned sound" deletes it.
+- **Tuning data (no audio):** every attempt writes its full report to `/data/learn/` (JSON and
+  the `format_report` text, last 20). `learned_config_yaml()` merges the learned values into the
+  user's config as constants. With `phone.feature_log: spectra` (off by default: band levels are
+  not audio, but they are a fine-grained record of the room) `FeatureLog` keeps the 0-4 kHz
+  excess in 10-minute `.npz` segments (uint8 quarter-dB steps, about 1.4 MB per hour before
+  compression) for `feature_log_hours`. `export_bundle()` zips config, info, events, the learned
+  config, the reports and the segments; `calibrate --features <zip>` runs `calibrate_features`
+  on the segments on a PC. The `phone:` section (learning timing, minimum cycle, feature log) is
+  read only by the phone and removed before the config is validated.
+- **Anchor among noise:** in a flat (TV, talking) two unrelated sounds often sit a cycle apart
+  by chance, and the old "another sound 1-2 cycles away (+-5 s)" test let them in: a phone test
+  through PC speakers found 13 "anchors" in an hour of a 404 s cycle, min similarity 0.40.
+  `_same_phase` now chains sounds 1-3 cycles apart (+-3 s), drops chains of fewer than 3, and of
+  chains overlapping in time keeps the strongest (one stop; another night's chain is kept). Same
+  hour: the 9 real sounds, similarity 0.987. The reference recordings give the same result as before.
+- **Reload while learning:** with the feature log on, the learning buffer is restored from it at
+  start (the phone test: 65 minutes back after a reload); without it, learning starts over.
+- **Cycle search:** `find_activity` now prefers the shortest whole fraction (1/2 .. 1/8) of the
+  autocorrelation peak that is nearly as strong; a steady cycle correlates equally at 2 and 3
+  times itself, and halving alone missed 3x.
+- **A quiet buzz (through a door):** a buzz in a few 100 Hz bands drowns in the broadband mean
+  the cycle search uses, and may never reach the 25 dB anchor level. `calibrate_features` now
+  retries the cycle search on the loudest band per frame when the broadband one finds nothing
+  (`cycle_found_in`), and takes the anchor at 20, then 15 dB when 25 dB finds fewer than
+  `min_anchors` (the phone passes its acceptance count, 10; the CLI keeps 3, so the reference
+  recordings take the same path as before: `anchor_level_db` 25). Synthetic test building: before,
+  a buzz 17 dB over the background in its band was not learned; now 11 dB is (peaks about
+  +18 dB, threshold 15). The phone's real tuning export gives the same result as before.
+- **Files in and out:** `Phone.export_file(kind)` (learned, learned_config, events, backup; the
+  page has the config itself) and the module-level `import_file(data_dir, kind, bytes)` (config,
+  learned, backup), which works before any config exists (the worker boots Python with
+  `config: null` on the first setup). An import checks everything first (`check_config`: YAML,
+  the `phone:` section, full validation; `check_learned`: only the keys `learned_overrides`
+  writes, a band inside the microphone's range, the cycle, validation on the example building;
+  backup: only `learn/<stamp>.json|txt` and `features/<digits>.npz` names are written), then
+  writes, deletes `state.json` (a phase from another sound), and the page saves the returned
+  config and reloads. The backup is the tuning zip plus `learned.json`; an older one without it
+  restores from its `learned-config.yaml`. Export downloads: Chrome on Android refuses
+  `navigator.share()` for .zip/.json/.yaml/.jsonl files ("Permission denied") although
+  `canShare()` says yes, so there is no share sheet.
+- **The panel:** a `<dialog>` in `index.html` (translated, right-to-left in Hebrew) instead of a
+  floating pill; a header chip says what the phone is doing. A config is checked in Python before
+  it is saved. After the first setup the page offers "Add to home screen" once
+  (`beforeinstallprompt`, kept by `app.js` in phone mode only; menu steps where the browser has no
+  such event). Never shown again by itself, so never during Shabbat.
+- **Generic site:** `tools/build_site.py` copies `web/`, sets `DEFAULT_API_BASE = null` (no
+  default server: the page asks at once where the times come from) and adds `phone/tracker.zip`.
+  The bundle is fetched relative to the page, so the site works from a sub-path.
+  `.github/workflows/pages.yml` deploys it on a `v*` tag or by hand, after the tests, and not
+  between Friday 12:00 and Saturday 23:59 Israel time (`tools/shabbat_guard.py`, `force` to
+  override): a phone restarting during Shabbat loads site files network-first.
+- **Offline:** `web/phone-sw.js` (registered only in phone mode) serves this site's files from
+  the network or, offline, from its cache, and Pyodide's versioned files from the cache first.
+- **Tests:** `tests/test_embedded.py` (an unfamiliar synthetic building: a 4-minute cycle and a
+  buzz at 2.6-3.4 kHz is learned from the first hour, then tracked); `tools/pyodide_smoke.mjs`
+  runs the same scenario (`tools/phone_smoke.py`) inside Pyodide in Node and checks it matches
+  CPython exactly.
+- **Known limits:** a tab Android kills is not restarted (an installed page restarts its audio
+  after a reload without a tap; a plain tab needs one); the anchor floor visited twice per
+  round is not handled (as on the server).

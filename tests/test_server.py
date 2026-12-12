@@ -195,3 +195,20 @@ async def test_shutdown_does_not_wait_for_open_streams(tmp_path):
             await asyncio.wait_for(task, 10)
         assert loop.time() - t0 < 4, "shutdown waited for the open stream"
         r.close()
+
+
+async def test_phone_bundle(client):
+    import io
+    import zipfile
+
+    r = await client.get("/phone/tracker.zip")
+    assert r.status == 200 and r.headers["Cache-Control"] == "no-cache"
+    names = zipfile.ZipFile(io.BytesIO(await r.read())).namelist()
+    assert "shabbat_elevator_tracker/embedded.py" in names and "hdate/__init__.py" in names
+    # only code: no server, no config, no data
+    assert "shabbat_elevator_tracker/server.py" not in names
+    assert not any(n.endswith((".yaml", ".wav", ".jsonl")) or "/web/" in n for n in names)
+    r2 = await client.get("/phone/tracker.zip", headers={"If-None-Match": r.headers["ETag"]})
+    assert r2.status == 304
+    for f in ("phone.js", "phone-worker.js", "phone-worklet.js", "phone-sw.js"):
+        assert (await client.get("/" + f)).status == 200, f

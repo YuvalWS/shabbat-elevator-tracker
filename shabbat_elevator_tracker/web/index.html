@@ -16,6 +16,11 @@
     <span class="dot" id="dot" aria-hidden="true"></span>
     <h1 class="title" id="title" data-i18n="app.title">Shabbat Elevator</h1>
     <div class="top-actions">
+      <!-- phone mode only: what this phone is doing; opens its settings -->
+      <button class="icon-btn phone-chip" id="btn-phone" type="button" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></g></svg>
+        <span id="phone-chip-text"></span>
+      </button>
       <button class="icon-btn" id="btn-lang" type="button" aria-haspopup="menu">EN</button>
       <button class="icon-btn" id="btn-theme" type="button" data-i18n-title="header.theme" aria-label="Theme">
         <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
@@ -125,9 +130,17 @@
       <label class="check"><input type="checkbox" id="set-keepawake"> <span data-i18n="settings.screen">Keep the screen on</span></label>
       <small id="screen-hint" class="warn" data-i18n="screen.hint" hidden></small></div>
 
+    <div class="field" id="set-phone-on" hidden><span data-i18n="phone.title">This phone listens</span>
+      <small data-i18n="phone.settings_hint"></small>
+      <span class="row"><button type="button" id="btn-phone-settings" data-i18n="phone.open">Phone settings…</button></span></div>
+
     <details class="advanced" id="advanced">
       <summary data-i18n="settings.advanced">Advanced</summary>
       <div class="adv-body">
+        <div class="field" id="set-phone-off"><span data-i18n="connect.phone_title">This phone listens</span>
+          <small data-i18n="connect.phone_text"></small>
+          <span class="row"><button type="button" id="btn-phone-start" data-i18n="phone.use">Use this phone as the listener</button></span></div>
+
         <label class="field"><span data-i18n="settings.server">API server</span>
           <span class="row"><input id="api-base" type="url" inputmode="url" placeholder="https://…" autocomplete="off">
           <button type="button" id="btn-test" data-i18n="settings.test">Test</button></span>
@@ -162,6 +175,120 @@
     </div>
   </form>
 </dialog>
+
+<!-- First visit only (never on a device that has reached its server before, so never mid-Shabbat):
+     where should the elevator times come from? -->
+<dialog id="connect">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head">
+      <h2 data-i18n="connect.title">Where do the elevator times come from?</h2>
+      <button value="close" class="icon-btn dlg-x" data-i18n-title="settings.close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p id="connect-text" data-i18n="connect.text"></p>
+    <div class="field"><strong data-i18n="connect.server_title">A tracker server</strong>
+      <small data-i18n="connect.server_text"></small>
+      <span class="row"><input id="connect-url" type="url" inputmode="url" placeholder="https://…" autocomplete="off">
+      <button type="button" id="connect-test" data-i18n="settings.test">Test</button></span>
+      <output id="connect-result"></output>
+      <span class="row"><button type="button" id="connect-save" data-i18n="connect.use_server">Use this server</button></span>
+    </div>
+    <div class="field"><strong data-i18n="connect.phone_title">This phone listens</strong>
+      <small data-i18n="connect.phone_text"></small>
+      <span class="row"><button type="button" id="connect-phone" data-i18n="connect.use_phone">Set up this phone</button></span>
+    </div>
+    <div class="actions"><button value="close" data-i18n="connect.later">Not now</button></div>
+  </form>
+</dialog>
+
+<!-- Phone mode (phone.js): this phone is the tracker. -->
+<dialog id="phone" class="phone-dlg">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head">
+      <h2 data-i18n="phone.title">This phone listens</h2>
+      <button value="close" class="icon-btn dlg-x" data-i18n-title="settings.close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="muted" data-i18n="phone.intro"></p>
+    <div class="message" id="phone-msg" role="status" hidden></div>
+
+    <section class="phone-sec" id="phone-sec-status">
+      <h3 class="small-title" data-i18n="phone.sec.status">Status</h3>
+      <dl class="phone-status" id="phone-status"></dl>
+      <div class="phone-level" id="phone-level" hidden>
+        <span data-i18n="phone.status.level">Sound level</span>
+        <meter id="phone-level-bar" min="0" max="90" value="0"></meter>
+        <bdi dir="ltr" id="phone-level-text"></bdi>
+      </div>
+    </section>
+
+    <section class="phone-sec" id="phone-sec-sound">
+      <h3 class="small-title" data-i18n="phone.sec.sound">Elevator sound</h3>
+      <p id="phone-sound-text"></p>
+      <progress id="phone-learn-progress" hidden></progress>
+      <div class="row wrap">
+        <button type="button" id="phone-learn" data-i18n="phone.learn_now" hidden>Try now</button>
+        <button type="button" id="phone-relearn" data-i18n="phone.relearn" hidden>Learn the sound again</button>
+      </div>
+    </section>
+
+    <section class="phone-sec" id="phone-sec-building">
+      <h3 class="small-title" data-i18n="phone.sec.building">Building</h3>
+      <p id="phone-building-text"></p>
+      <details class="advanced" id="phone-cfg-box">
+        <summary data-i18n="phone.edit">Edit the building config</summary>
+        <div class="adv-body">
+          <small data-i18n="phone.edit_hint"></small>
+          <textarea id="phone-cfg" dir="ltr" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+          <div class="row wrap">
+            <button type="button" class="primary" id="phone-save" data-i18n="phone.save">Save and restart</button>
+            <button type="button" id="phone-template" data-i18n="phone.template">Start from the example</button>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="phone-sec" id="phone-sec-files">
+      <h3 class="small-title" data-i18n="phone.sec.files">Files</h3>
+      <small data-i18n="phone.files_hint"></small>
+      <small id="phone-files-loading" data-i18n="phone.files_loading" hidden></small>
+      <div class="file-rows" id="phone-files"></div>
+      <input type="file" id="phone-file" hidden>
+    </section>
+
+    <section class="phone-sec" id="phone-sec-install" hidden>
+      <h3 class="small-title" data-i18n="phone.sec.install">Home screen</h3>
+      <small data-i18n="phone.install_why"></small>
+      <div class="row"><button type="button" class="primary" id="phone-install-btn" data-i18n="phone.install">Add to home screen</button></div>
+      <small id="phone-install-manual" data-i18n="phone.install_manual" hidden></small>
+    </section>
+
+    <section class="phone-sec">
+      <h3 class="small-title" data-i18n="phone.sec.leave">Stop</h3>
+      <small data-i18n="phone.leave_hint"></small>
+      <div class="row"><button type="button" class="danger" id="phone-leave" data-i18n="phone.leave">Stop using this phone as the listener</button></div>
+    </section>
+
+    <div class="actions"><button value="close" data-i18n="settings.close">Close</button></div>
+  </form>
+</dialog>
+
+<!-- Phone mode, once after the first setup -->
+<dialog id="phone-install">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head"><h2 data-i18n="phone.install_title">Add to the home screen?</h2></div>
+    <p data-i18n="phone.install_why"></p>
+    <p class="muted" id="phone-install-manual2" data-i18n="phone.install_manual" hidden></p>
+    <div class="actions">
+      <button value="close" data-i18n="connect.later">Not now</button>
+      <button type="button" class="primary" id="phone-install-yes" data-i18n="phone.install">Add to home screen</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="phone-tap" id="phone-tap" data-i18n="phone.tap" hidden>Tap to start listening</div>
 
 <script type="module" src="app.js"></script>
 </body>

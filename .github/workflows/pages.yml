@@ -1,0 +1,54 @@
+# The generic site on GitHub Pages: the page with no default server, for buildings whose phone
+# is the listener (or any server, chosen on the page). A building's own server keeps serving
+# its own page; this does not touch it.
+name: Pages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Deploy even between Friday 12:00 and Saturday night (Israel time)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Not during Shabbat
+        env:
+          FORCE: ${{ inputs.force && '1' || '0' }}
+        run: python tools/shabbat_guard.py
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+      - run: python tools/build_site.py _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

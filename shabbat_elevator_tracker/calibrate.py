@@ -144,14 +144,18 @@ def find_activity(t_s: np.ndarray, e_s: np.ndarray, win: float = 5400, step: flo
         r = _acf(seg, lags)
         i = int(np.argmax(r))
         lag, strength = float(lags[i]), float(r[i])
-        # prefer the fundamental if half the lag is nearly as strong
-        half = lag / 2
-        if half >= lag_min:
-            j = int(np.argmin(np.abs(lags - half)))
+        # prefer the fundamental: the shortest whole fraction of the lag (1/8 .. 1/2) that is
+        # nearly as strong (a steady cycle correlates equally at 2, 3, 4... times itself)
+        for d in range(8, 1, -1):
+            sub = lag / d
+            if sub < lag_min:
+                continue
+            j = int(np.argmin(np.abs(lags - sub)))
             lo, hi = max(0, j - 2), min(len(r), j + 3)
             if r[lo:hi].max() > 0.8 * strength:
                 k = lo + int(np.argmax(r[lo:hi]))
                 lag, strength = float(lags[k]), float(r[k])
+                break
         out.append(Window(float(a), float(min(a + win, t_s[-1])), lag, strength, strength >= min_strength))
         a += step
         if a > t_s[-1]:
@@ -213,6 +217,49 @@ def run_detector(feat: Features, band: np.ndarray, threshold: float, release: fl
         cands += det.flush()
         det.reset()
     return cands
+
+
+def _same_phase(cands: list, periodic: np.ndarray, period: float, tol: float = 3.0,
+                min_chain: int = 3) -> np.ndarray:
+    """The anchor stop among the sounds that repeat on the cycle.
+
+    `periodic` marks every sound with another one a cycle or two away (+-5 s). In a noisy room
+    (a phone in a flat: TV, talking) two unrelated sounds often line up like that by chance.
+    Here sounds 1-3 cycles apart (+-tol) are chained; a chain of fewer than `min_chain` sounds is
+    a coincidence. Chains that overlap in time are different stops heard in the same running
+    session: the one with the most (and loudest) sounds is the anchor. Chains that do not overlap
+    (another night, a gap in hearing) are all kept.
+    """
+    idx = [i for i in range(len(cands)) if periodic[i]]
+    parent = {i: i for i in idx}
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    on = {i: cands[i].onset for i in idx}
+    for a, i in enumerate(idx):
+        for j in idx[a + 1:]:
+            d = abs(on[j] - on[i])
+            k = round(d / period)
+            if 1 <= k <= 3 and abs(d - k * period) < tol:
+                parent[root(j)] = root(i)
+    chains: dict[int, list[int]] = {}
+    for i in idx:
+        chains.setdefault(root(i), []).append(i)
+    ranked = sorted((c for c in chains.values() if len(c) >= min_chain),
+                    key=lambda c: -sum(cands[i].peak_db for i in c))
+    kept: list[tuple[float, float]] = []
+    out = np.zeros(len(cands), bool)
+    for c in ranked:
+        t0, t1 = min(on[i] for i in c), max(on[i] for i in c)
+        if any(t0 <= b and a <= t1 for a, b in kept):
+            continue
+        kept.append((t0, t1))
+        out[c] = True
+    return out
 
 
 def _fold_phase(times: np.ndarray, period: float, ref: float, values: np.ndarray, nbins: int) -> np.ndarray:
@@ -407,9 +454,23 @@ def fit_route(cfg: Config, feat: Features, anchors: list[float], cycle: float,
 def calibrate(directory: str | Path, cfg: Config | None = None, progress: bool = False,
               fit: bool = True, fit_overrides: bool = False) -> dict:
     t_start = time.perf_counter()
+    feat = extract(directory, progress)
+    return calibrate_features(feat, cfg, fit=fit, fit_overrides=fit_overrides, t_start=t_start)
+
+
+def calibrate_features(feat: Features, cfg: Config | None = None, fit: bool = True,
+                       fit_overrides: bool = False, lag_min: int = 300, lag_max: int = 1800,
+                       t_start: float | None = None, min_anchors: int = 3) -> dict:
+    """The analysis of `calibrate` on features already in memory (the phone collects them live).
+
+    lag_min/lag_max bound the cycle search in seconds; a small building can cycle faster than
+    the 5 minutes the default allows. The anchor is looked for among the sounds 25 dB over the
+    background; when that finds fewer than min_anchors (a buzz heard through a closed door),
+    at 20 and then 15 dB.
+    """
+    t_start = time.perf_counter() if t_start is None else t_start
     cfg = cfg or config_from_dict({})
     tz = ZoneInfo(cfg.calendar["timezone"])
-    feat = extract(directory, progress)
     if feat.sr != int(cfg.audio["sample_rate"]):
         raw = copy.deepcopy(cfg.raw)
         raw["audio"]["sample_rate"] = feat.sr
@@ -418,11 +479,21 @@ def calibrate(directory: str | Path, cfg: Config | None = None, progress: bool =
     broad = _band_idx(300, min(4000, feat.sr / 2), nb)
     env = feat.excess[:, broad].astype(np.float32).mean(axis=1)
     t_s, e_s = _per_second(feat.times, env)
-    windows = find_activity(t_s, e_s)
+    windows = find_activity(t_s, e_s, lag_min=lag_min, lag_max=lag_max)
     active = [w for w in windows if w.active]
+    if not active:
+        # a quiet buzz in a few bands drowns in the broadband mean: the loudest band instead
+        env = feat.excess[:, broad].astype(np.float32).max(axis=1)
+        t_s, e_s = _per_second(feat.times, env)
+        windows = find_activity(t_s, e_s, lag_min=lag_min, lag_max=lag_max)
+        active = [w for w in windows if w.active]
+        report_env = "loudest band"
+    else:
+        report_env = "broadband"
     report: dict = {
         "files": feat.files,
         "audio_hours": round(len(feat.times) * FRAME_SECONDS / 3600, 2),
+        "cycle_found_in": report_env,
         "windows": [{"start": w.start, "end": w.end, "peak_lag": w.peak_lag,
                      "strength": round(w.strength, 3), "active": w.active} for w in windows],
     }
@@ -464,7 +535,7 @@ def calibrate(directory: str | Path, cfg: Config | None = None, progress: bool =
 
     # candidates at several thresholds; anchors are those on the cycle grid
     thr_table = []
-    cands25 = None
+    by_level = {}
     for thr in (15.0, 20.0, 25.0, 30.0):
         cands = [c for c in run_detector(feat, band, thr, thr - 10) if not c.rejected]
         on = np.array([c.onset for c in cands])
@@ -477,13 +548,22 @@ def calibrate(directory: str | Path, cfg: Config | None = None, progress: bool =
                     break
         thr_table.append({"threshold_db": thr, "candidates": len(cands), "on_cycle": int(is_anchor.sum()),
                           "off_cycle": int((~is_anchor).sum())})
-        if thr == 25.0:
-            cands25 = (cands, is_anchor)
+        by_level[thr] = (cands, is_anchor)
     report["thresholds"] = thr_table
-    cands, is_anchor = cands25
-    anchors = [c for c, a in zip(cands, is_anchor, strict=False) if a]
+    for level in (25.0, 20.0, 15.0):
+        cands, is_anchor = by_level[level]
+        is_anchor = _same_phase(cands, is_anchor, period)
+        anchors = [c for c, a in zip(cands, is_anchor, strict=False) if a]
+        if len(anchors) >= min_anchors:
+            break
+    else:  # none is enough: report what the usual level finds
+        level = 25.0
+        cands, is_anchor = by_level[level]
+        is_anchor = _same_phase(cands, is_anchor, period)
+        anchors = [c for c, a in zip(cands, is_anchor, strict=False) if a]
+    report["anchor_level_db"] = level
     if len(anchors) < 3:
-        report["error"] = "anchor sound not found at 25 dB"
+        report["error"] = "anchor sound not found (looked down to 15 dB over the background)"
         return report
     peaks = np.array([c.peak_db for c in anchors])
     durs = np.array([c.duration for c in anchors])
@@ -603,7 +683,9 @@ def format_report(rep: dict, tz: str) -> str:
              f"{a['count']} events, median peak +{a['median_peak_db']} dB, median duration {a['median_duration_s']} s")
     L.append(f"  similarity: anchors >= {a['self_similarity_min']}"
              + (f", other sounds <= {a['others_similarity_max']}" if "others_similarity_max" in a else ""))
-    L.append(f"  recommended threshold: {a['recommended_threshold_db']} dB")
+    L.append(f"  recommended threshold: {a['recommended_threshold_db']} dB"
+             + (f" (found among the sounds over +{rep['anchor_level_db']:g} dB)"
+                if rep.get("anchor_level_db", 25.0) != 25.0 else ""))
     L.append("Thresholds:")
     for t in rep["thresholds"]:
         L.append(f"  {t['threshold_db']:4.0f} dB: {t['candidates']:4d} candidates, {t['on_cycle']:4d} on the cycle, "

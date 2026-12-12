@@ -353,3 +353,53 @@ class AudioIngest:
                 self.status.level_dbfs = 10 * np.log10(np.mean(level_acc) + 1e-12)
                 level_acc = []
             self.on_audio(samples, t_first, new_session)
+
+
+class PushIngest:
+    """Audio that arrives already timestamped from outside (the phone page's AudioWorklet).
+
+    Same surface as AudioIngest for the service: `status`, `run()`, `stop()`. The page calls
+    `feed()`; `check()` (every tick) marks the stream lost when nothing arrived for
+    `stall_seconds`, and connected again with the next chunk.
+    """
+
+    def __init__(self, audio_cfg: dict, clock: Clock, on_audio: Callable[[np.ndarray, float, bool], None],
+                 on_status: Callable[[StreamStatus], None] | None = None) -> None:
+        self.cfg = audio_cfg
+        self.clock = clock
+        self.on_audio = on_audio
+        self.on_status = on_status
+        self.sr = int(audio_cfg["sample_rate"])
+        self.status = StreamStatus()
+        self._stop = asyncio.Event()
+        self._level_acc: list[float] = []
+
+    _set_state = AudioIngest._set_state
+
+    async def run(self) -> None:
+        self._set_state("connecting")
+        await self._stop.wait()
+
+    async def stop(self) -> None:
+        self._stop.set()
+
+    def feed(self, samples: np.ndarray, t_first: float, new_session: bool) -> None:
+        if len(samples) == 0:
+            return
+        if self.status.state != "connected":
+            self._set_state("connected")
+            new_session = True
+        self.status.last_audio_at = self.clock.now()
+        x = samples.astype(np.float32) / 32768.0
+        self._level_acc.append(float(np.mean(x * x)))
+        if len(self._level_acc) >= 10:
+            self.status.level_dbfs = 10 * np.log10(np.mean(self._level_acc) + 1e-12)
+            self._level_acc = []
+        self.on_audio(samples, t_first, new_session)
+
+    def check(self, now: float) -> None:
+        stall = float(self.cfg.get("stall_seconds", 20))
+        last = self.status.last_audio_at
+        if self.status.state == "connected" and (last is None or now - last > stall):
+            self._set_state("lost", f"no audio for {stall:.0f} s")
+            self.status.reconnects_total += 1

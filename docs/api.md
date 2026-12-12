@@ -69,6 +69,8 @@ change (sync, state transition, stream status, calendar flags); `event: ping` ev
 
 ## Other endpoints
 
+A phone in phone mode (`/?phone=1`) answers the same `/state`, `/calendar`, `/events`, `/config/public`, `/debug` and `/floors/{floor}` inside the page (`embedded.Phone.get`), with an extra `phone` object in the state (learning progress, what was learned).
+
 | Method / path | Returns |
 |---|---|
 | `GET /floors/{floor}` | `{floor, valid, reason, next_arrive_at, next_depart_at, here_now, here_until, seconds_until, on_route}`; 404 for an unknown floor |
@@ -77,6 +79,7 @@ change (sync, state transition, stream status, calendar flags); `event: ping` ev
 | `GET /events?limit=100` | `{events: [...]}`: recent events, newest first (transitions, syncs, misses, pauses, stream changes; candidates only with debug) |
 | `GET /config/public` | building, route and timing model, calendar rules (never the audio source or the location) |
 | `GET /debug` | detector score, background, recent candidates, pending, cycle history, ffmpeg stderr tail (404 when `expose_debug: false`) |
+| `GET /phone/tracker.zip` | the Python code a phone runs in the browser (phone mode): this package without the server parts, plus the calendar's pure-Python libraries. `ETag`, `no-cache` |
 | `POST /sync` | manual sync `{"floor": "3", "event": "arrive"|"depart", "at": <epoch ms, default now>}` (404 unless `allow_manual_sync: true`) |
 
 ## Admin report (for the scheduled check)

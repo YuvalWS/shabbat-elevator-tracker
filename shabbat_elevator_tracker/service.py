@@ -24,7 +24,7 @@ from .diagnostics import (
     Diagnostics,
     slot_report,
 )
-from .ingest import AudioIngest, StreamStatus
+from .ingest import AudioIngest, PushIngest, StreamStatus
 from .model import next_arrival, next_arrivals, position, scaled, timeline_from_config
 from .pipeline import AudioPipeline
 from .store import StateStore
@@ -52,8 +52,11 @@ class Service:
         self.store = store or StateStore(cfg.storage["data_dir"], int(cfg.storage["event_log_days"]))
         self.sync = SyncEngine(SyncParams.from_config(cfg), on_event=self._on_event)
         self.pipeline = AudioPipeline(cfg, self.sync, on_candidate=self._on_candidate)
-        self.ingest = AudioIngest(cfg.audio, self.clock, self._on_audio, self._on_status,
-                                  tz=cfg.calendar["timezone"], data_dir=cfg.storage["data_dir"])
+        if cfg.audio.get("source") == "push":  # the phone page feeds timestamped audio itself
+            self.ingest = PushIngest(cfg.audio, self.clock, self._on_audio, self._on_status)
+        else:
+            self.ingest = AudioIngest(cfg.audio, self.clock, self._on_audio, self._on_status,
+                                      tz=cfg.calendar["timezone"], data_dir=cfg.storage["data_dir"])
         self.started_at = self.clock.now()
         self.clients = ClientStats(
             self.store.dir / "clients.json" if self.store.writable else None, cfg.calendar["timezone"],
@@ -212,6 +215,8 @@ class Service:
         now = self.clock.now()
         if self.clients:
             self.clients.tick(now)
+        if isinstance(self.ingest, PushIngest):
+            self.ingest.check(now)
         stream_ok = self.ingest.status.state == "connected"
         self.sync.tick(now, stream_ok, self.calendar.in_window(now), self.off_hours.active(now))
         self._maybe_notify()
@@ -320,6 +325,20 @@ class Service:
                            here_now="here_until" in v, seconds_until=round(v["arrive_at"] - now, 1),
                            here_until=iso(v.get("here_until")))
         return out
+
+    def calendar_view(self, days: int = 30) -> dict:
+        now = self.clock.now()
+        if not self.calendar.enabled:
+            return {"enabled": False, "spans": [], "server_time": iso(now)}
+        return {"enabled": True, "server_time": iso(now),
+                "spans": [s.as_dict() for s in self.calendar.spans(now, days)]}
+
+    def events_view(self, limit: int = 100) -> dict:
+        evs = self.store.recent_events(limit)
+        if not self.debug:
+            evs = [e for e in evs if e.get("type") not in ("candidate", "clients", "slot")]
+            evs = [{k: v for k, v in e.items() if k != "error"} for e in evs]
+        return {"events": [e | {"at_iso": iso(e.get("at"))} for e in evs]}
 
     def health(self) -> dict:
         return {"ok": True, "version": __version__, "api_version": API_VERSION,

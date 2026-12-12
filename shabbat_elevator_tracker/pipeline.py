@@ -29,6 +29,8 @@ class AudioPipeline:
         self.last_level_db = -120.0
         self.frames_total = 0
         self.score_hist: deque[tuple[float, float]] = deque(maxlen=1200)  # (time, score) for the last 2 min
+        # (times, excess) of every frame batch; the phone keeps them to learn an unknown elevator
+        self.on_frames: Callable[[np.ndarray, np.ndarray], None] | None = None
 
     def start_session(self, t0: float) -> None:
         """New contiguous audio session starting at epoch t0 (after a gap or reconnect)."""
@@ -67,6 +69,8 @@ class AudioPipeline:
         self.last_level_db = float(batch.level_db[-1])
         self.frames_total += len(batch)
         self.score_hist.extend(zip(times.tolist(), batch.score.tolist(), strict=True))
+        if self.on_frames:
+            self.on_frames(times, batch.excess)
         cands = self.detector.push(times, batch.score, batch.excess)
         t_now = now if now is not None else float(times[-1])
         for c in cands:

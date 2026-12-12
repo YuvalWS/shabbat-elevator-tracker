@@ -19,7 +19,26 @@ function apiBaseFromUrl() {
   if (p !== null) { store.set("api", p); return p; }
   return null;
 }
+// null: no server chosen (a site with no default server, e.g. the generic GitHub Pages build)
 const apiBase = apiBaseFromUrl() ?? store.get("api") ?? DEFAULT_API_BASE;
+
+// ?phone=1 makes this browser the tracker itself (microphone + Python in WebAssembly, see
+// phone.js); ?phone=0 turns it off again.
+const phoneMode = (() => {
+  const p = new URLSearchParams(location.search).get("phone");
+  if (p === "1") store.set("phone", "1");
+  else if (p === "0") store.set("phone", null);
+  return store.get("phone") === "1";
+})();
+
+// Chrome's "add to home screen" offer comes early, before phone.js loads: keep it for the phone
+// panel. Only phone mode takes it over; elsewhere the browser shows its own offer as before.
+window.__install = { evt: null };
+window.addEventListener("beforeinstallprompt", (e) => {
+  if (!phoneMode) return;
+  e.preventDefault();
+  window.__install.evt = e;
+});
 
 // ?floor=3&lang=he&theme=dark&clock=12 preset the settings (e.g. for a wall tablet) and are saved
 {
@@ -227,6 +246,7 @@ function onState(s) {
     showMessage(t("status.server_version", { v: s.api_version }), "bad");
     return;
   }
+  store.set(REACHED_KEY, "1"); // this device has reached its server: never show the connect dialog again
   const name = buildingName(s.building);
   $("title").textContent = name || t("app.title");
   document.title = (name ? name + " · " : "") + t("app.title");
@@ -257,7 +277,12 @@ function reasonText() {
 
 function render() {
   if (!tr) return;
-  if (!state) { showMessage(transport === "down" ? t("status.server_down") : t("app.loading"), transport === "down" ? "bad" : ""); updateDot(); return; }
+  if (!state) {
+    if (transport === "none" || transport === "setup") showMessage(t(transport === "none" ? "status.no_server" : "status.phone_setup"), "warn");
+    else showMessage(transport === "down" ? t("status.server_down") : t("app.loading"), transport === "down" ? "bad" : "");
+    updateDot();
+    return;
+  }
   if (state.api_version !== SUPPORTED_API) return;
   const now = window.__api.now();
   const tl = state.timeline;
@@ -537,8 +562,16 @@ function setupControls() {
   document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== $("btn-lang")) menu.hidden = true; });
 
   const dlg = $("settings");
+  $("set-phone-on").hidden = !phoneMode;
+  $("set-phone-off").hidden = phoneMode;
+  $("btn-phone-settings").addEventListener("click", () => { dlg.close(); window.__api.panel?.open("status"); });
+  $("btn-phone-start").addEventListener("click", () => {
+    const u = new URL(location.href);
+    u.searchParams.set("phone", "1");
+    location.href = u.toString();
+  });
   $("btn-settings").addEventListener("click", () => {
-    $("api-base").value = apiBase;
+    $("api-base").value = apiBase ?? "";
     $("set-clock").value = ui.clock;
     $("set-advanced").checked = ui.advanced;
     $("set-keepawake").checked = ui.keepawake;
@@ -581,8 +614,8 @@ function setupControls() {
   // Everything else applies as soon as it is changed; the server address needs a reload.
   const saveAndClose = () => {
     const v = $("api-base").value.trim();
-    if (v === apiBase) { dlg.close(); return; }
-    store.set("api", v);
+    if (v === (apiBase ?? "")) { dlg.close(); return; }
+    store.set("api", v || null); // empty: this site's default (its own server, or none)
     const u = new URL(location.href);
     u.searchParams.delete("api");
     location.href = u.toString();
@@ -592,10 +625,76 @@ function setupControls() {
   window.addEventListener("resize", applyTier);
 }
 
+// ---------------------------------------------------------------- first visit: connect
+// Shown only to a browser that has never reached its server (a first visit to a page with no
+// server, or a wrong address) and is not in phone mode. A device that worked before only shows
+// "server unreachable", so a tablet whose server drops out during Shabbat never gets a pop-up.
+const REACHED_KEY = "reached:" + apiBase;
+const CONNECT_DELAY_MS = 8000;
+const pageStart = Date.now();
+
+// A floor chosen (or preset with ?floor=) means a device that is set up, including ones from
+// before this dialog existed: they keep only the "unreachable" message too.
+const setUp = () => store.get(REACHED_KEY) || store.get("floor:" + apiBase);
+
+function maybeConnectDialog() {
+  if (phoneMode || state || setUp()) return;
+  if (transport === "down") {
+    if (Date.now() - pageStart < CONNECT_DELAY_MS) { setTimeout(maybeConnectDialog, CONNECT_DELAY_MS); return; }
+  } else if (transport !== "none") return; // no server chosen at all: ask at once
+  $("connect-text").textContent = t(transport === "none" ? "connect.text_none" : "connect.text");
+  try { if (sessionStorage.getItem("connect.dismissed")) return; } catch { /* private mode */ }
+  const dlg = $("connect");
+  if (dlg.open || $("settings").open) return;
+  $("connect-url").value = apiBase ?? "";
+  $("connect-result").textContent = "";
+  dlg.showModal();
+}
+
+function setupConnect() {
+  const dlg = $("connect");
+  dlg.addEventListener("close", () => { try { sessionStorage.setItem("connect.dismissed", "1"); } catch { /* ignore */ } });
+  const test = async () => {
+    const out = $("connect-result");
+    const base = $("connect-url").value.trim();
+    if (!base) { out.textContent = t("settings.test_fail"); return false; }
+    out.textContent = "…";
+    const r = await testServer(base);
+    out.textContent = r.ok ? t("settings.test_ok", { name: "", version: r.health.version })
+      : r.reason === "mixed_content" ? t("settings.test_mixed") : t("settings.test_fail");
+    return r.ok;
+  };
+  $("connect-test").addEventListener("click", test);
+  $("connect-save").addEventListener("click", async () => {
+    if (!(await test())) return;
+    store.set("api", $("connect-url").value.trim());
+    const u = new URL(location.href);
+    u.searchParams.delete("api");
+    location.href = u.toString();
+  });
+  $("connect-phone").addEventListener("click", () => {
+    const u = new URL(location.href);
+    u.searchParams.set("phone", "1");
+    location.href = u.toString();
+  });
+}
+
 async function setLang(v) {
   ui.lang = v;
   store.set("lang", v);
   await applyLanguage();
+  window.__api?.panel?.update();
+}
+
+/** No server chosen: nothing to connect to; the page asks where the times come from. */
+function noServer(onTransport) {
+  return {
+    clock: { offsetMs: 0, rtt: null, rate: 1 }, lastContact: 0,
+    now: () => Date.now(),
+    fetchJson: async () => { throw new Error("no server"); },
+    start() { onTransport("none"); },
+    stop() {},
+  };
 }
 
 // ---------------------------------------------------------------- start
@@ -604,11 +703,19 @@ async function main() {
   applyTier();
   setupControls();
   await applyLanguage();
-  const api = new ApiClient(apiBase, onState, (tp) => { transport = tp; render(); if (ui.advanced) renderDebug(); });
+  setupConnect();
+  const onTransport = (tp) => {
+    transport = tp; render(); if (ui.advanced) renderDebug();
+    if (tp === "down" || tp === "none") maybeConnectDialog();
+  };
+  let api;
+  if (phoneMode) api = (await import("./phone.js")).createPhoneApi(onState, onTransport, t);
+  else if (apiBase === null) api = noServer(onTransport);
+  else api = new ApiClient(apiBase, onState, onTransport);
   window.__api = api;
   api.start();
   keeper.allowVideo = ui.video;
-  if (ui.keepawake) keeper.enable();
+  if (ui.keepawake || phoneMode) keeper.enable(); // a phone that is the tracker must keep its screen on
   updateThemeButton();
   updateFullscreenButton();
   $("debug").hidden = !ui.advanced;

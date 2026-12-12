@@ -1,0 +1,617 @@
+// Phone mode: this browser is the tracker. The microphone feeds an AudioWorklet, Python in a
+// worker (phone-worker.js) detects and predicts, and the normal page renders its state through
+// LocalApiClient, which has the same surface as ApiClient. Nothing is sent anywhere: the
+// building config, the learned sound and the event log stay in this browser's storage, and
+// leave it only as files the user exports.
+// Opened with ?phone=1 (or from the first-visit dialog or Settings); ?phone=0 turns it off.
+// The panel (#phone in index.html) and the header chip (#btn-phone) are driven from here.
+
+const CONFIG_KEY = "phone.config";
+const OFFER_INSTALL_KEY = "phone.offerInstall"; // set by the first setup: offer "add to home screen" once
+const WORKER_SILENCE_MS = 30000; // the worker posts its state at least every 10 s
+const AUDIO_SILENCE_MS = 20000;
+const DEFAULT_RATE = 16000;
+const TEMPLATE = `# The building this phone listens in. Only the layout and the place are needed:
+# the phone learns the elevator's sound and cycle by itself during the first hour it
+# hears the elevator run (it shows "learning" until then).
+building:
+  name: "Building"
+  floors: ["0", "1", "2", "3", "4", "5"]      # bottom -> top
+elevator:
+  route: ["0", "2", "4", "5", "3", "1"]       # one full round, in the order it stops
+  cycle_seconds: 300                          # a guess; learned from the sound
+  dwell_seconds: 10
+  dwell_overrides: {}
+anchor:
+  floor: "2"                                  # the floor this phone is on
+calendar:
+  latitude: 32.08
+  longitude: 34.85
+  elevation_m: 50
+  timezone: "Asia/Jerusalem"
+  israel: true
+  candle_lighting_minutes: 18
+# Phone only. feature_log: spectra also keeps the band levels (100 Hz bands, 10 per second,
+# no audio) of the last feature_log_hours, so \`calibrate --features\` can re-run on a PC.
+phone:
+  feature_log: "off"
+  feature_log_hours: 36
+  min_cycle_seconds: 90
+  learn_min_minutes: 60
+# To skip learning, give the sound yourself (from \`calibrate\` on a recording):
+# detector:
+#   band_hz: [600, 2200]
+#   threshold_db: 25
+`;
+
+// The files a user can take out of the phone (to Downloads) and put back. Import of a building config also
+// takes learned-config.yaml (it names the sound, so the phone does not learn again).
+const FILES = [
+  { kind: "config", exp: true, imp: true, name: () => "elevator-config.yaml", mime: "text/yaml" },
+  { kind: "learned", exp: true, imp: true, name: () => "learned-sound.json", mime: "application/json", needs: "learned" },
+  { kind: "learned_config", exp: true, imp: false, name: () => "learned-config.yaml", mime: "text/yaml", needs: "learned" },
+  { kind: "events", exp: true, imp: false, name: () => `elevator-events-${today()}.jsonl`, mime: "text/plain" },
+  { kind: "backup", exp: true, imp: true, name: () => `elevator-backup-${today()}.zip`, mime: "application/zip" },
+];
+
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* ignore */ } };
+const today = () => new Date().toLocaleDateString("sv"); // YYYY-MM-DD, local
+const $ = (id) => document.getElementById(id);
+export const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+export class LocalApiClient {
+  constructor(onState, onTransport, t) {
+    this.onState = onState;
+    this.onTransport = onTransport;
+    this.t = t;
+    this.transport = "connecting";
+    this.lastState = null;
+    this.lastContact = 0;
+    this.clock = { offsetMs: 0, rtt: null, rate: 1 }; // the tracker runs on this device's clock
+    this.worker = null;
+    this.pending = new Map();
+    this.nextId = 1;
+    this.engine = { phase: "off", detail: "" };
+    this.mic = { state: "off", detail: "" };
+    this.lastChunkAt = 0;
+    this.ctx = null;
+    this.stream = null;
+    this.source = null;
+    this.node = null;
+    this.config = lsGet(CONFIG_KEY);
+    this.panel = new PhonePanel(this);
+  }
+
+  now() { return Date.now(); }
+
+  _setTransport(t) {
+    if (t !== this.transport) {
+      this.transport = t;
+      this.onTransport && this.onTransport(t);
+    }
+  }
+
+  /** A request to the worker that is answered by a message carrying the same id. */
+  _call(msg, transfer, timeoutMs = 60000) {
+    if (!this.worker) return Promise.reject(new Error("not running"));
+    const id = this.nextId++;
+    const p = new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      setTimeout(() => { if (this.pending.delete(id)) reject(new Error("timeout")); }, timeoutMs);
+    });
+    this.worker.postMessage({ ...msg, id }, transfer || []);
+    return p;
+  }
+
+  async fetchJson(path) {
+    const r = await this._call({ type: "get", path }, null, 10000);
+    if (r.status !== 200) throw new Error("HTTP " + r.status);
+    return r.body;
+  }
+
+  async start() {
+    registerServiceWorker();
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().then((ok) => { this.persisted = ok; this.panel.update(); });
+    }
+    if (!this.config) {
+      // first setup: Python loads in the background (for importing a file), nothing listens yet
+      this._startWorker(null, DEFAULT_RATE);
+      this._setTransport("setup");
+      this.panel.open("setup");
+      return;
+    }
+    await this.run(this.config);
+    this.watchdog = setInterval(() => this._watch(), 5000);
+    // the page may be closed or reloaded after this: save what the tracker knows
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.send("save"); });
+    window.addEventListener("pagehide", () => this.send("save"));
+    if (lsGet(OFFER_INSTALL_KEY)) this.panel.offerInstall();
+  }
+
+  stop() {
+    clearInterval(this.watchdog);
+    this._stopWorker();
+    this._stopAudio();
+  }
+
+  async run(config) {
+    // the audio context comes first: its sample rate is the one the tracker must use
+    if (!this.ctx) {
+      this.ctx = new AudioContext({ sampleRate: DEFAULT_RATE, latencyHint: "playback" });
+      await this.ctx.audioWorklet.addModule(new URL("./phone-worklet.js", import.meta.url));
+    }
+    this._startWorker(config, this.ctx.sampleRate);
+    await this._startAudio();
+  }
+
+  _startWorker(config, sampleRate) {
+    this._stopWorker();
+    this.engine = { phase: "loading", detail: "" };
+    const w = new Worker(new URL("./phone-worker.js", import.meta.url), { type: "module" });
+    this.worker = w;
+    this.workerStarted = Date.now();
+    w.onmessage = (ev) => this._onWorker(ev.data);
+    w.onerror = (e) => { this.engine = { phase: "error", detail: e.message || "worker failed" }; this.panel.update(); };
+    // relative to the page, so the site also works from a sub-path (GitHub Pages)
+    w.postMessage({ type: "boot", config, sampleRate, bundleUrl: new URL("phone/tracker.zip", location.href).href });
+    this.panel.update();
+  }
+
+  _stopWorker() {
+    if (this.worker) this.worker.terminate();
+    this.worker = null;
+    for (const p of this.pending.values()) p.reject(new Error("restarted"));
+    this.pending.clear();
+  }
+
+  _onWorker(m) {
+    if (m.type === "state") {
+      this.everReady = true;
+      const s = JSON.parse(m.json);
+      this.lastState = s;
+      this.lastContact = Date.now();
+      this._setTransport("sse");
+      this.onState(s);
+      this.panel.update();
+    } else if (m.type === "status") {
+      this.engine = { phase: m.phase, detail: m.detail || "" };
+      if (m.phase === "error") {
+        this._setTransport("down");
+        if (!this.everReady && this.config) this.panel.open("error"); // most likely the config: show it with the error
+      }
+      this.panel.update();
+    } else if (m.id !== undefined) { // reply, file, imported, checked
+      const p = this.pending.get(m.id);
+      if (p) { this.pending.delete(m.id); p.resolve(m); }
+    }
+  }
+
+  async _startAudio() {
+    this._stopAudio();
+    const test = new URLSearchParams(location.search).get("testaudio");
+    try {
+      if (test) {
+        // testing on a PC: a recording played into the tracker (not to the speakers)
+        const el = new Audio(new URL(test, location.href).href);
+        el.loop = false;
+        this.testEl = el;
+        this.source = this.ctx.createMediaElementSource(el);
+        await el.play();
+        this.mic = { state: "test", detail: test };
+      } else {
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+        });
+        this.source = this.ctx.createMediaStreamSource(this.stream);
+        const tr = this.stream.getAudioTracks()[0];
+        const s = tr.getSettings ? tr.getSettings() : {};
+        // the phone's own processing squashes a buzz: say if it stayed on
+        const on = ["autoGainControl", "noiseSuppression", "echoCancellation"].filter((k) => s[k] === true);
+        this.mic = { state: "on", detail: on.join(", ") };
+        tr.addEventListener("ended", () => { this.mic = { state: "lost", detail: "" }; this.panel.update(); });
+      }
+    } catch (e) {
+      this.mic = { state: "blocked", detail: String(e && e.message || e) };
+      this.panel.update();
+      return;
+    }
+    this.node = new AudioWorkletNode(this.ctx, "tracker-capture", { numberOfInputs: 1, numberOfOutputs: 0 });
+    this.node.port.onmessage = (ev) => {
+      this.lastChunkAt = Date.now();
+      const d = ev.data;
+      if (this.worker) this.worker.postMessage({ type: "audio", ...d }, [d.pcm.buffer]);
+    };
+    this.source.connect(this.node);
+    if (this.ctx.state !== "running") {
+      try { await this.ctx.resume(); } catch { /* needs a tap */ }
+    }
+    this.panel.needTap(this.ctx.state !== "running");
+    this.panel.update();
+  }
+
+  _stopAudio() {
+    if (this.source) try { this.source.disconnect(); } catch { /* ignore */ }
+    if (this.node) this.node.port.onmessage = null;
+    if (this.stream) for (const t of this.stream.getTracks()) t.stop();
+    if (this.testEl) this.testEl.pause();
+    this.source = this.node = this.stream = this.testEl = null;
+  }
+
+  async tapToStart() {
+    try { await this.ctx.resume(); } catch { /* ignore */ }
+    this.panel.needTap(this.ctx.state !== "running");
+  }
+
+  _watch() {
+    const now = Date.now();
+    // a worker that stopped answering (crashed, out of memory): start it again; the state
+    // comes back from storage
+    // (not one that never started: a config error would only repeat)
+    if (this.worker && this.everReady && this.engine.phase !== "loading"
+        && now - Math.max(this.lastContact, this.workerStarted) > WORKER_SILENCE_MS) {
+      this._setTransport("down");
+      this._startWorker(this.config, this.ctx.sampleRate);
+    }
+    // no audio for a while: open the microphone again (allowed without a tap once granted)
+    if (this.ctx && this.ctx.state === "running" && this.mic.state !== "test" && this.mic.state !== "blocked"
+        && now - this.lastChunkAt > AUDIO_SILENCE_MS && now - (this.audioRestartAt || 0) > AUDIO_SILENCE_MS) {
+      this.audioRestartAt = now;
+      this._startAudio();
+    }
+    if (this.ctx) this.panel.needTap(this.ctx.state !== "running");
+    this.panel.update();
+  }
+
+  /** Check a config in Python first; save and restart only if the phone can run it. */
+  async saveConfig(text) {
+    let r = null;
+    try {
+      r = await this._call({ type: "check_config", text }, null, 20000);
+    } catch { /* no worker to ask: the config is checked when the tracker starts */ }
+    if (r && !r.ok) throw new Error(r.error);
+    this._applyConfig(text);
+  }
+
+  _applyConfig(text) {
+    if (!this.config && !isStandalone()) lsSet(OFFER_INSTALL_KEY, "1");
+    lsSet(CONFIG_KEY, text);
+    location.reload();
+  }
+
+  /** The bytes of one file (see FILES), or null when there is none of that kind yet. */
+  async exportFile(kind) {
+    if (kind === "config") return this.config ? new TextEncoder().encode(this.config) : null;
+    const r = await this._call({ type: "export_file", kind });
+    return r.data;
+  }
+
+  /** Put a picked file in place (checked in Python; nothing changes if it is wrong), then restart. */
+  async importFile(kind, file) {
+    const buf = await file.arrayBuffer();
+    const r = await this._call({ type: "import_file", kind, data: new Uint8Array(buf) }, [buf], 120000);
+    if (!r.ok) throw new Error(r.error);
+    if (r.config) this._applyConfig(r.config);
+    else location.reload();
+    return r.message;
+  }
+
+  send(type) { if (this.worker) this.worker.postMessage({ type }); }
+}
+
+/** A download to the phone's Downloads folder. (Not the share sheet: Chrome on Android shares
+ * only some file types, .txt and media but not .zip, .json or .yaml, though canShare() says yes.) */
+function saveFile(name, data, mime) {
+  const file = new File([data], name, { type: mime });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register(new URL("./phone-sw.js", import.meta.url)).catch((e) => console.warn("service worker", e));
+}
+
+export async function leavePhoneMode() {
+  lsSet("set.phone", null);
+  if ("serviceWorker" in navigator) {
+    for (const r of await navigator.serviceWorker.getRegistrations()) {
+      if (r.active && r.active.scriptURL.endsWith("/phone-sw.js")) await r.unregister();
+    }
+  }
+  const u = new URL(location.href);
+  u.searchParams.delete("phone");
+  u.searchParams.delete("testaudio");
+  location.href = u.toString();
+}
+
+// ---------------------------------------------------------------- install ("add to home screen")
+// app.js keeps Chrome's beforeinstallprompt event in window.__install (it fires early, before
+// this module loads).
+async function promptInstall() {
+  const ev = window.__install && window.__install.evt;
+  if (!ev) return false;
+  window.__install.evt = null; // one use only
+  await ev.prompt();
+  try { await ev.userChoice; } catch { /* ignore */ }
+  return true;
+}
+
+// ---------------------------------------------------------------- panel and header chip
+class PhonePanel {
+  constructor(api) {
+    this.api = api;
+    this.t = api.t;
+    this.dlg = $("phone");
+    this.chip = $("btn-phone");
+    this.chip.hidden = false;
+    this.chip.addEventListener("click", () => this.open("status"));
+    this.tap = $("phone-tap");
+    this.tap.addEventListener("click", () => api.tapToStart());
+    this.picker = $("phone-file");
+    this._buildFiles();
+
+    $("phone-save").addEventListener("click", () => this._run($("phone-save"), async () => {
+      await api.saveConfig($("phone-cfg").value);
+    }));
+    $("phone-template").addEventListener("click", () => {
+      if (!$("phone-cfg").value.trim() || confirm(this.t("phone.template_confirm"))) $("phone-cfg").value = TEMPLATE;
+    });
+    $("phone-learn").addEventListener("click", () => api.send("learn_now"));
+    $("phone-relearn").addEventListener("click", () => {
+      if (confirm(this.t("phone.relearn_confirm"))) api.send("relearn");
+    });
+    $("phone-install-btn").addEventListener("click", () => this._install());
+    $("phone-leave").addEventListener("click", () => { if (confirm(this.t("phone.leave_confirm"))) leavePhoneMode(); });
+    window.addEventListener("appinstalled", () => this.update());
+    this.dlg.addEventListener("close", () => this.setMessage(""));
+
+    const inst = $("phone-install");
+    $("phone-install-yes").addEventListener("click", async () => {
+      lsSet(OFFER_INSTALL_KEY, null);
+      inst.close();
+      if (!(await promptInstall())) this.open("install");
+    });
+    inst.addEventListener("close", () => lsSet(OFFER_INSTALL_KEY, null));
+  }
+
+  _buildFiles() {
+    const box = $("phone-files");
+    box.textContent = "";
+    this.fileRows = {};
+    for (const f of FILES) {
+      const row = document.createElement("div");
+      row.className = "file-row";
+      const name = document.createElement("div");
+      name.className = "file-name";
+      const title = document.createElement("span");
+      title.dataset.i18n = `phone.file.${f.kind}`;
+      title.textContent = this.t(title.dataset.i18n);
+      const hint = document.createElement("small");
+      hint.dataset.i18n = `phone.file.${f.kind}_hint`;
+      hint.textContent = this.t(hint.dataset.i18n);
+      name.append(title, hint);
+      const btns = document.createElement("div");
+      btns.className = "file-btns";
+      const mk = (key, fn) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.i18n = key;
+        b.textContent = this.t(key);
+        b.addEventListener("click", () => this._run(b, fn));
+        btns.append(b);
+        return b;
+      };
+      const exp = f.exp ? mk("phone.export", () => this._export(f)) : null;
+      const imp = f.imp ? mk("phone.import", () => this._import(f)) : null;
+      row.append(name, btns);
+      box.append(row);
+      this.fileRows[f.kind] = { exp, imp, f };
+    }
+  }
+
+  async _export(f) {
+    const data = await this.api.exportFile(f.kind);
+    if (!data) { this.setMessage(this.t("phone.nothing_yet"), "warn"); return; }
+    saveFile(f.name(), data, f.mime);
+    this.setMessage(this.t("phone.saved", { name: f.name() }), "ok");
+  }
+
+  _import(f) {
+    return new Promise((resolve, reject) => {
+      const p = this.picker;
+      p.value = "";
+      p.onchange = async () => {
+        const file = p.files && p.files[0];
+        if (!file) { resolve(); return; }
+        try {
+          const msg = await this.api.importFile(f.kind, file);
+          this.setMessage(msg, "ok");
+          resolve();
+        } catch (e) { reject(e); }
+      };
+      p.click();
+      // a closed picker sends no event: the button is released when the dialog gets focus back
+      window.addEventListener("focus", () => setTimeout(() => { if (!p.files || !p.files.length) resolve(); }, 1000), { once: true });
+    });
+  }
+
+  /** Run a button's action: busy while it runs, its error shown in the panel. */
+  async _run(btn, fn) {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.classList.add("busy");
+    this.setMessage("");
+    try {
+      await fn();
+    } catch (e) {
+      this.setMessage(String(e && e.message || e), "bad");
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove("busy");
+      this.update();
+    }
+  }
+
+  setMessage(text, cls) {
+    const m = $("phone-msg");
+    m.hidden = !text;
+    m.textContent = text || "";
+    m.className = "message" + (cls ? " " + cls : "");
+  }
+
+  async _install() {
+    if (!(await promptInstall())) $("phone-install-manual").hidden = false;
+    this.update();
+  }
+
+  /** Once, after the first setup: suggest adding the app to the home screen. */
+  offerInstall() {
+    if (isStandalone()) { lsSet(OFFER_INSTALL_KEY, null); return; }
+    // the browser's install event comes a moment after the page loads
+    setTimeout(() => {
+      if (isStandalone() || this.dlg.open) return;
+      const can = !!(window.__install && window.__install.evt);
+      $("phone-install-manual2").hidden = can; // no install event (another browser): the menu steps
+      $("phone-install-yes").hidden = !can;
+      $("phone-install").showModal();
+    }, 3000);
+  }
+
+  /** where: setup (no config yet), error (a config that does not start), status, install */
+  open(where) {
+    const cfg = this.api.config;
+    $("phone-cfg").value = cfg || TEMPLATE;
+    $("phone-cfg-box").open = where === "setup" || where === "error";
+    $("phone-install-manual").hidden = true;
+    if (where === "error") this.setMessage(this.t("phone.engine_error", { detail: this.api.engine.detail }), "bad");
+    if (!this.dlg.open) this.dlg.showModal();
+    this.update(); // (fills the panel only while it is open)
+    const target = { setup: "phone-sec-building", error: "phone-sec-building", install: "phone-sec-install" }[where];
+    if (target) $(target).scrollIntoView({ block: "start" });
+    else this.dlg.scrollTop = 0;
+  }
+
+  needTap(on) { this.tap.hidden = !on; }
+
+  /** One line for the header chip and the panel: what the phone is doing, and whether it needs help. */
+  _summary() {
+    const a = this.api, t = this.t;
+    const s = a.lastState, ph = s && s.phone;
+    if (!a.config) return { text: t("phone.chip.setup"), cls: "warn" };
+    if (a.engine.phase === "error") return { text: t("phone.chip.error"), cls: "bad" };
+    if (a.mic.state === "blocked" || a.mic.state === "lost") return { text: t("phone.chip.mic_off"), cls: "bad" };
+    if (a.ctx && a.ctx.state !== "running") return { text: t("phone.chip.tap"), cls: "warn" };
+    if (!ph) return { text: t("phone.chip.starting"), cls: "" };
+    if (ph.learning) {
+      return { text: t("phone.chip.learning", { n: Math.min(Math.floor(ph.buffered_minutes), ph.needed_minutes), m: ph.needed_minutes }), cls: "" };
+    }
+    return { text: t("phone.chip.listening"), cls: "ok" };
+  }
+
+  update() {
+    const a = this.api, t = this.t;
+    const sum = this._summary();
+    this.chip.className = "icon-btn phone-chip " + sum.cls;
+    $("phone-chip-text").textContent = sum.text;
+    this.chip.title = t("phone.title") + ": " + sum.text;
+    this.chip.setAttribute("aria-label", this.chip.title);
+    if (!this.dlg.open) return;
+
+    const s = a.lastState, ph = s && s.phone;
+    const ready = a.engine.phase === "ready";
+    // status
+    const rows = [];
+    const engine = a.engine.phase === "error" ? t("phone.engine.error")
+      : a.engine.phase === "ready" ? t("phone.engine.ready") : t("phone.engine.loading");
+    rows.push([t("phone.status.engine"), engine, a.engine.phase === "error" ? "bad" : ""]);
+    if (a.config) {
+      const ago = a.lastChunkAt ? Math.round((Date.now() - a.lastChunkAt) / 1000) : null;
+      const micText = t("phone.mic." + (a.mic.state || "off"))
+        + (a.mic.state === "on" && ago !== null ? " · " + t("phone.mic.last_audio", { s: ago }) : "");
+      rows.push([t("phone.status.mic"), micText, ["blocked", "lost"].includes(a.mic.state) ? "bad" : ""]);
+      if (a.mic.state === "on" && a.mic.detail) rows.push(["", t("phone.mic.processing", { what: a.mic.detail }), "warn"]);
+      if (a.mic.state === "blocked") rows.push(["", t("phone.mic.blocked_help"), "warn"]);
+      if (s && s.sync) rows.push([t("phone.status.tracker"), ph && ph.learning ? t("phone.tracker.learning") : t("state." + s.sync.state), ""]);
+    }
+    rows.push([t("phone.status.storage"), a.persisted === undefined ? "…" : a.persisted ? t("phone.storage.kept") : t("phone.storage.may_clear"),
+      a.persisted === false ? "warn" : ""]);
+    const dl = $("phone-status");
+    dl.textContent = "";
+    for (const [k, v, cls] of rows) {
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = v; if (cls) dd.className = cls;
+      dl.append(dt, dd);
+    }
+    const lvl = s && s.stream && s.stream.level_dbfs;
+    $("phone-level").hidden = lvl == null;
+    if (lvl != null) {
+      $("phone-level-bar").value = Math.max(0, Math.min(90, lvl + 90));
+      $("phone-level-text").textContent = `${lvl} dBFS`;
+    }
+
+    // sound
+    const prog = $("phone-learn-progress");
+    let soundText;
+    prog.hidden = true;
+    if (!a.config) soundText = t("phone.sound.not_yet");
+    else if (!ph) soundText = "…";
+    else if (ph.sound_in_config) soundText = t("phone.sound.from_config");
+    else if (ph.learning) {
+      prog.hidden = false;
+      prog.max = ph.needed_minutes;
+      prog.value = Math.min(ph.buffered_minutes, ph.needed_minutes);
+      soundText = t("phone.sound.learning", { n: Math.floor(ph.buffered_minutes), m: ph.needed_minutes });
+      if (ph.last_try) soundText += " " + t("phone.sound.last_try", { time: fmtTime(ph.last_try.at), why: ph.last_try.why });
+    } else if (ph.learned) {
+      const l = ph.learned;
+      const v = { time: fmtTime(l.at), cycle: l.cycle_seconds, band: ltr(l.band_hz ? l.band_hz.join("–") : "?"), n: l.sounds };
+      soundText = t(l.sounds ? "phone.sound.learned" : "phone.sound.learned_short", v);
+    } else soundText = "…";
+    $("phone-sound-text").textContent = soundText;
+    $("phone-learn").hidden = !(ph && ph.learning);
+    $("phone-relearn").hidden = !(ph && ph.learned && !ph.sound_in_config);
+
+    // building
+    let bText = t("phone.building.none");
+    if (a.config && s && s.building) {
+      const fl = s.building.floors || [];
+      bText = t("phone.building.summary", { name: buildingName(s.building) || "-", n: fl.length,
+        from: fl[0] ?? "", to: fl[fl.length - 1] ?? "", floor: ph ? ph.anchor_floor : "?", tz: (s.calendar && s.calendar.timezone) || "-" });
+    } else if (a.config) bText = "…";
+    $("phone-building-text").textContent = bText;
+
+    // files: export needs the running tracker (or a config); import needs Python
+    for (const { exp, imp, f } of Object.values(this.fileRows)) {
+      const have = f.kind === "config" ? !!a.config : !!a.config && ready && !!ph && (!f.needs || !!ph.learned);
+      if (exp && !exp.classList.contains("busy")) exp.disabled = !have;
+      if (imp && !imp.classList.contains("busy")) imp.disabled = !ready && a.engine.phase !== "error";
+    }
+    $("phone-files-loading").hidden = ready || a.engine.phase === "error";
+
+    // install
+    $("phone-sec-install").hidden = isStandalone();
+  }
+}
+
+function buildingName(b) {
+  const n = b && b.name;
+  if (!n || typeof n === "string") return n || "";
+  return Object.values(n)[0] || "";
+}
+
+function fmtTime(s) {
+  return s ? new Date(s * 1000).toLocaleString(document.documentElement.lang || [], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "-";
+}
+
+// numbers and ranges kept left-to-right inside Hebrew text ("2600–3400" must not turn around)
+const ltr = (x) => `\u2066${x}\u2069`;
+
+export function createPhoneApi(onState, onTransport, t) {
+  return new LocalApiClient(onState, onTransport, t);
+}
