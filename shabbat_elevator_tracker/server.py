@@ -26,30 +26,28 @@ def _json(data, status: int = 200) -> web.Response:
                         content_type="application/json", headers={"Cache-Control": "no-store"})
 
 
-def _cors_middleware(origins: list[str]):
+@web.middleware
+async def _preflight_middleware(request: web.Request, handler):
+    if request.method == "OPTIONS" and request.path.startswith("/api/"):
+        return web.Response(status=204)
+    return await handler(request)
+
+
+def _cors_on_prepare(origins: list[str]):
+    """CORS headers, added as each response's headers go out: a middleware is too late for the
+    event stream, which sends its headers from inside the handler."""
     allow_all = "*" in origins
 
-    @web.middleware
-    async def cors(request: web.Request, handler):
+    async def on_prepare(request: web.Request, resp: web.StreamResponse) -> None:
         origin = request.headers.get("Origin")
-        if request.method == "OPTIONS" and request.path.startswith("/api/"):
-            resp = web.Response(status=204)
-        else:
-            try:
-                resp = await handler(request)
-            except web.HTTPException as e:
-                resp = e
         if origin and (allow_all or origin in origins) and not request.path.startswith("/api/v1/admin"):
             resp.headers["Access-Control-Allow-Origin"] = "*" if allow_all else origin
             resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
             if not allow_all:
                 resp.headers["Vary"] = "Origin"
-        if isinstance(resp, web.HTTPException) and not isinstance(resp, web.HTTPSuccessful):
-            raise resp
-        return resp
 
-    return cors
+    return on_prepare
 
 
 def web_root(cfg) -> Path | None:
@@ -100,8 +98,9 @@ def _count_clients_middleware(service: Service):
 
 def create_app(service: Service) -> web.Application:
     cfg = service.cfg
-    app = web.Application(middlewares=[_cors_middleware(list(cfg.server["cors_origins"])), _revalidate_static,
+    app = web.Application(middlewares=[_preflight_middleware, _revalidate_static,
                                        _count_clients_middleware(service)])
+    app.on_response_prepare.append(_cors_on_prepare(list(cfg.server["cors_origins"])))
     app[SERVICE_KEY] = service
     app["service"] = service
     app["admin_auth"] = AdminAuth(cfg)

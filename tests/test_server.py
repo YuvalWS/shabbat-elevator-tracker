@@ -91,6 +91,13 @@ async def test_cors(client):
     assert r.headers["Access-Control-Allow-Origin"] == "*"
     r = await client.options("/api/v1/state", headers={"Origin": "https://example.com"})
     assert r.status == 204
+    assert r.headers["Access-Control-Allow-Origin"] == "*"
+    # the event stream sends its headers from inside the handler: it needs them too
+    r = await client.get("/api/v1/stream", headers={"Origin": "https://example.com"})
+    assert r.headers["Access-Control-Allow-Origin"] == "*"
+    r.close()
+    r = await client.get("/api/v1/nope", headers={"Origin": "https://example.com"})
+    assert r.status == 404 and r.headers["Access-Control-Allow-Origin"] == "*"
 
 
 async def test_manual_sync(client):
