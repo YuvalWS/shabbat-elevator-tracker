@@ -1210,6 +1210,11 @@ runs everything; nothing is sent out.
   `AudioContext`; back in front it resumes them (no tap needed once granted) and gives the frozen
   worker a fresh grace period before the watchdog may restart it. The gap is handled like any
   audio gap.
+- **Not charging:** `navigator.getBattery()` (Chrome, no permission) is watched in phone mode;
+  3 minutes off the charger turns the chip amber ("Not charging") and shows a banner with the
+  battery level, closable; each new time off the charger warns again. The panel shows the power
+  state. "Charging" is Chrome's plugged-in flag: a Samsung holding at 85% (battery protection)
+  still counts as charging.
 - **Known limits:** a tab Android kills is not restarted (an installed page restarts its audio
   after a reload without a tap; a plain tab needs one); the anchor floor visited twice per
   round is not handled (as on the server).

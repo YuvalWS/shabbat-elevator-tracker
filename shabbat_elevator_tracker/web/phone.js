@@ -10,6 +10,7 @@ const CONFIG_KEY = "phone.config";
 const OFFER_INSTALL_KEY = "phone.offerInstall"; // set by the first setup: offer "add to home screen" once
 const WORKER_SILENCE_MS = 30000; // the worker posts its state at least every 10 s
 const AUDIO_SILENCE_MS = 20000;
+const UNPLUGGED_WARN_MS = 3 * 60 * 1000; // warn when a listening phone has been off the charger this long
 const DEFAULT_RATE = 16000;
 const TEMPLATE = `# The building this phone listens in. Only the layout and the place are needed:
 # the phone learns the elevator's sound and cycle by itself during the first hour it
@@ -124,6 +125,7 @@ export class LocalApiClient {
     }
     await this.run(this.config);
     this.watchdog = setInterval(() => this._watch(), 5000);
+    this._watchBattery();
     // In the background (another app in front, the screen off) Android gives Chrome silence and
     // freezes the page, so nothing is tracked there anyway: close the microphone and the audio
     // engine so a phone left like this after Shabbat does not spend its battery, and open them
@@ -245,6 +247,29 @@ export class LocalApiClient {
     if (this.stream) for (const t of this.stream.getTracks()) t.stop();
     if (this.testEl) this.testEl.pause();
     this.source = this.node = this.stream = this.testEl = null;
+  }
+
+  /** Chrome tells a page whether the phone is plugged in, without a permission: a listening phone
+   * left on its battery would go flat during Shabbat, so say so after a few minutes. */
+  async _watchBattery() {
+    if (!navigator.getBattery) return; // other browsers: nothing to show
+    try { this.battery = await navigator.getBattery(); } catch { return; }
+    this.unpluggedWarnMs = UNPLUGGED_WARN_MS;
+    const changed = () => {
+      // a new time off the charger warns again, even after the last warning was dismissed
+      this.unpluggedSince = this.battery.charging ? null : Date.now();
+      this.batteryDismissed = false;
+      this.panel.update();
+    };
+    this.battery.addEventListener("chargingchange", changed);
+    this.battery.addEventListener("levelchange", () => this.panel.update());
+    changed();
+  }
+
+  /** Off the charger long enough to warn about (and not dismissed). */
+  unpluggedWarning() {
+    return !!(this.battery && this.unpluggedSince && !this.batteryDismissed
+      && Date.now() - this.unpluggedSince >= this.unpluggedWarnMs);
   }
 
   _pause() {
@@ -379,6 +404,7 @@ class PhonePanel {
     this.chip.addEventListener("click", () => this.open("status"));
     this.tap = $("phone-tap");
     this.tap.addEventListener("click", () => api.tapToStart());
+    $("phone-battery-close").addEventListener("click", () => { api.batteryDismissed = true; this.update(); });
     this.picker = $("phone-file");
     this._buildFiles();
 
@@ -533,6 +559,7 @@ class PhonePanel {
     if (a.engine.phase === "error") return { text: t("phone.chip.error"), cls: "bad" };
     if (a.mic.state === "blocked" || a.mic.state === "lost") return { text: t("phone.chip.mic_off"), cls: "bad" };
     if (a.ctx && a.ctx.state !== "running") return { text: t("phone.chip.tap"), cls: "warn" };
+    if (a.unpluggedWarning()) return { text: t("phone.chip.unplugged"), cls: "warn" };
     if (!ph) return { text: t("phone.chip.starting"), cls: "" };
     if (ph.learning) {
       return { text: t("phone.chip.learning", { n: Math.min(Math.floor(ph.buffered_minutes), ph.needed_minutes), m: ph.needed_minutes }), cls: "" };
@@ -547,6 +574,9 @@ class PhonePanel {
     $("phone-chip-text").textContent = sum.text;
     this.chip.title = t("phone.title") + ": " + sum.text;
     this.chip.setAttribute("aria-label", this.chip.title);
+    const warn = a.unpluggedWarning();
+    if (warn) $("phone-battery-text").textContent = t("phone.battery_warning", { level: Math.round(a.battery.level * 100) });
+    $("phone-battery").hidden = !warn;
     if (!this.dlg.open) return;
 
     const s = a.lastState, ph = s && s.phone;
@@ -564,6 +594,11 @@ class PhonePanel {
       if (a.mic.state === "on" && a.mic.detail) rows.push(["", t("phone.mic.processing", { what: a.mic.detail }), "warn"]);
       if (a.mic.state === "blocked") rows.push(["", t("phone.mic.blocked_help"), "warn"]);
       if (s && s.sync) rows.push([t("phone.status.tracker"), ph && ph.learning ? t("phone.tracker.learning") : t("state." + s.sync.state), ""]);
+    }
+    if (a.battery) {
+      const level = Math.round(a.battery.level * 100);
+      rows.push([t("phone.status.power"), t(a.battery.charging ? "phone.power.charging" : "phone.power.battery", { level }),
+        a.battery.charging ? "" : "warn"]);
     }
     rows.push([t("phone.status.storage"), a.persisted === undefined ? "…" : a.persisted ? t("phone.storage.kept") : t("phone.storage.may_clear"),
       a.persisted === false ? "warn" : ""]);

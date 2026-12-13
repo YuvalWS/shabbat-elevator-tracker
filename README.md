@@ -121,7 +121,9 @@ without the internet.
    full screen, starts its audio again after a reload without a tap, and the browser keeps its
    storage.
 4. Leave it plugged in with the screen on (it keeps the screen awake itself), automatic
-   updates off, and battery optimisation off for Chrome. If the tab is closed or Android kills
+   updates off, and battery optimisation off for Chrome. If it runs on its battery for 3 minutes,
+   the page says so until it is plugged in again or the warning is closed (Chrome tells a page
+   whether the phone is charging, without asking for a permission). If the tab is closed or Android kills
    it, nothing restarts it, so test one full Shabbat before relying on it. The phone listens only
    while the app is in front with the screen on: in the background Android gives it silence, so
    the app closes the microphone there (no battery spent if it is left open after Shabbat) and
