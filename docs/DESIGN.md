@@ -1212,7 +1212,7 @@ runs everything; nothing is sent out.
   audio gap.
 - **Not charging:** `navigator.getBattery()` (Chrome, no permission) is watched in phone mode;
   3 minutes off the charger turns the chip amber ("Not charging") and shows a banner with the
-  battery level, closable; each new time off the charger warns again. The panel shows the power
+  battery level; closing it hides the banner only. Each new time off the charger warns again. The panel shows the power
   state. "Charging" is Chrome's plugged-in flag: a Samsung holding at 85% (battery protection)
   still counts as charging.
 - **Known limits:** a tab Android kills is not restarted (an installed page restarts its audio

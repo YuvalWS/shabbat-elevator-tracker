@@ -266,11 +266,13 @@ export class LocalApiClient {
     changed();
   }
 
-  /** Off the charger long enough to warn about (and not dismissed). */
-  unpluggedWarning() {
-    return !!(this.battery && this.unpluggedSince && !this.batteryDismissed
-      && Date.now() - this.unpluggedSince >= this.unpluggedWarnMs);
+  /** Off the charger long enough to warn about (the chip says so until it is plugged in). */
+  unplugged() {
+    return !!(this.battery && this.unpluggedSince && Date.now() - this.unpluggedSince >= this.unpluggedWarnMs);
   }
+
+  /** ... and the banner, until it is closed. */
+  unpluggedWarning() { return this.unplugged() && !this.batteryDismissed; }
 
   _pause() {
     if (this.paused || !this.ctx || this.testEl) return; // a test recording plays on (PC testing)
@@ -559,7 +561,7 @@ class PhonePanel {
     if (a.engine.phase === "error") return { text: t("phone.chip.error"), cls: "bad" };
     if (a.mic.state === "blocked" || a.mic.state === "lost") return { text: t("phone.chip.mic_off"), cls: "bad" };
     if (a.ctx && a.ctx.state !== "running") return { text: t("phone.chip.tap"), cls: "warn" };
-    if (a.unpluggedWarning()) return { text: t("phone.chip.unplugged"), cls: "warn" };
+    if (a.unplugged()) return { text: t("phone.chip.unplugged"), cls: "warn" };
     if (!ph) return { text: t("phone.chip.starting"), cls: "" };
     if (ph.learning) {
       return { text: t("phone.chip.learning", { n: Math.min(Math.floor(ph.buffered_minutes), ph.needed_minutes), m: ph.needed_minutes }), cls: "" };
