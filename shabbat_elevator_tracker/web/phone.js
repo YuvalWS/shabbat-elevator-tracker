@@ -200,6 +200,11 @@ export class LocalApiClient {
 
   async _startAudio() {
     this._stopAudio();
+    // Several things may open the microphone (Try again, the permission turning to granted, the
+    // app coming back to the front, the watchdog): only the newest start may finish, or two
+    // streams would feed the tracker the same sound twice.
+    const seq = this.audioSeq;
+    const stale = () => seq !== this.audioSeq;
     const test = new URLSearchParams(location.search).get("testaudio");
     try {
       if (test) {
@@ -209,11 +214,14 @@ export class LocalApiClient {
         this.testEl = el;
         this.source = this.ctx.createMediaElementSource(el);
         await el.play();
+        if (stale()) { el.pause(); return; }
         this.mic = { state: "test", detail: test };
       } else {
-        this.stream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
         });
+        if (stale()) { for (const t of stream.getTracks()) t.stop(); return; }
+        this.stream = stream;
         this.source = this.ctx.createMediaStreamSource(this.stream);
         const tr = this.stream.getAudioTracks()[0];
         const s = tr.getSettings ? tr.getSettings() : {};
@@ -223,7 +231,10 @@ export class LocalApiClient {
         tr.addEventListener("ended", () => { this.mic = { state: "lost", detail: "" }; this.panel.update(); });
       }
     } catch (e) {
-      this.mic = { state: "blocked", detail: String(e && e.message || e), reason: await micRefusal(e) };
+      if (stale()) return; // a newer start decides
+      const reason = await micRefusal(e);
+      if (stale()) return;
+      this.mic = { state: "blocked", detail: String(e && e.message || e), reason };
       this._watchMicPermission();
       this.panel.update();
       return;
@@ -243,6 +254,7 @@ export class LocalApiClient {
   }
 
   _stopAudio() {
+    this.audioSeq = (this.audioSeq || 0) + 1; // a start still waiting for the microphone gives up
     if (this.source) try { this.source.disconnect(); } catch { /* ignore */ }
     if (this.node) this.node.port.onmessage = null;
     if (this.stream) for (const t of this.stream.getTracks()) t.stop();
