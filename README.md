@@ -129,6 +129,10 @@ without the internet.
    the app closes the microphone there (no battery spent if it is left open after Shabbat) and
    opens it again when it is back in front.
 
+If the microphone is refused, or stops, a red banner says the phone is not listening and how to
+fix it: *Try again* asks once more (after a closed question), or the steps in Chrome's site
+settings (after "Never allow"); once allowed there, listening starts by itself.
+
 In phone mode the header shows what the phone is doing ("Listening", "Learning 34/60 min",
 "Microphone off"; amber or red when it needs help). Tapping it opens the phone panel (also in
 Settings): status with a level meter, the elevator sound (learning progress, or what was

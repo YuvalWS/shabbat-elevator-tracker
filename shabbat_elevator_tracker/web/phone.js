@@ -223,7 +223,8 @@ export class LocalApiClient {
         tr.addEventListener("ended", () => { this.mic = { state: "lost", detail: "" }; this.panel.update(); });
       }
     } catch (e) {
-      this.mic = { state: "blocked", detail: String(e && e.message || e) };
+      this.mic = { state: "blocked", detail: String(e && e.message || e), reason: await micRefusal(e) };
+      this._watchMicPermission();
       this.panel.update();
       return;
     }
@@ -282,6 +283,22 @@ export class LocalApiClient {
     this.ctx.suspend().catch(() => {});
   }
 
+  /** "Try again" on the warning: a tap, so Chrome may ask again after a closed question. */
+  async retryMic() {
+    try { await this.ctx.resume(); } catch { /* the tap screen follows */ }
+    await this._startAudio();
+    this.panel.needTap(this.ctx.state !== "running");
+  }
+
+  /** Allowed in Chrome's settings while the page is open: start listening without a tap. */
+  async _watchMicPermission() {
+    if (this.micPermission || !navigator.permissions) return;
+    try { this.micPermission = await navigator.permissions.query({ name: "microphone" }); } catch { return; }
+    this.micPermission.addEventListener("change", () => {
+      if (this.micPermission.state === "granted" && this.mic.state === "blocked" && !this.paused) this._startAudio();
+    });
+  }
+
   async _resume() {
     if (!this.paused) return;
     this.paused = false;
@@ -308,7 +325,8 @@ export class LocalApiClient {
     }
     // no audio for a while: open the microphone again (allowed without a tap once granted)
     if (this.paused) return;
-    if (this.ctx && this.ctx.state === "running" && this.mic.state !== "test" && this.mic.state !== "blocked"
+    if (this.ctx && this.ctx.state === "running" && this.mic.state !== "test"
+        && !(this.mic.state === "blocked" && this.mic.reason !== "busy") // never ask again by itself
         && now - this.lastChunkAt > AUDIO_SILENCE_MS && now - (this.audioRestartAt || 0) > AUDIO_SILENCE_MS) {
       this.audioRestartAt = now;
       this._startAudio();
@@ -351,6 +369,20 @@ export class LocalApiClient {
   }
 
   send(type) { if (this.worker) this.worker.postMessage({ type }); }
+}
+
+/** Why the microphone could not be opened: denied (blocked in the browser's settings), dismissed
+ * (the question was closed or refused this time: asking again with a tap may work), busy (another
+ * app has it) or none (no microphone). */
+async function micRefusal(e) {
+  const name = e && e.name;
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "none";
+  if (name === "NotReadableError" || name === "AbortError") return "busy";
+  try {
+    const st = await navigator.permissions.query({ name: "microphone" });
+    if (st.state === "denied") return "denied";
+  } catch { /* no permissions API: treat it as a closed question */ }
+  return "dismissed";
 }
 
 /** A download to the phone's Downloads folder. (Not the share sheet: Chrome on Android shares
@@ -406,6 +438,7 @@ class PhonePanel {
     this.chip.addEventListener("click", () => this.open("status"));
     this.tap = $("phone-tap");
     this.tap.addEventListener("click", () => api.tapToStart());
+    $("phone-mic-retry").addEventListener("click", () => api.retryMic());
     $("phone-battery-close").addEventListener("click", () => { api.batteryDismissed = true; this.update(); });
     this.picker = $("phone-file");
     this._buildFiles();
@@ -579,6 +612,14 @@ class PhonePanel {
     const warn = a.unpluggedWarning();
     if (warn) $("phone-battery-text").textContent = t("phone.battery_warning", { level: Math.round(a.battery.level * 100) });
     $("phone-battery").hidden = !warn;
+    // not listening: a warning that stays until it is fixed, with the way to fix it
+    const micOff = a.config && (a.mic.state === "blocked" || a.mic.state === "lost");
+    if (micOff) {
+      const why = a.mic.state === "lost" ? "lost" : a.mic.reason || "dismissed";
+      $("phone-mic-text").textContent = t("phone.micwarn." + why);
+      $("phone-mic-retry").hidden = why === "none";
+    }
+    $("phone-mic").hidden = !micOff;
     if (!this.dlg.open) return;
 
     const s = a.lastState, ph = s && s.phone;

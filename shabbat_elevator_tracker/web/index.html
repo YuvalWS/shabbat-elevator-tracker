@@ -289,9 +289,15 @@
 </dialog>
 
 <div class="phone-tap" id="phone-tap" data-i18n="phone.tap" hidden>Tap to start listening</div>
-<div class="phone-banner" id="phone-battery" role="status" hidden>
-  <span id="phone-battery-text"></span>
-  <button type="button" class="icon-btn" id="phone-battery-close" data-i18n-title="phone.battery_dismiss" title="Dismiss" aria-label="Dismiss">✕</button>
+<div class="phone-banners">
+  <div class="phone-banner bad" id="phone-mic" role="alert" hidden>
+    <span id="phone-mic-text"></span>
+    <button type="button" class="primary" id="phone-mic-retry" data-i18n="phone.mic_retry">Try again</button>
+  </div>
+  <div class="phone-banner" id="phone-battery" role="status" hidden>
+    <span id="phone-battery-text"></span>
+    <button type="button" class="icon-btn" id="phone-battery-close" data-i18n-title="phone.battery_dismiss" title="Dismiss" aria-label="Dismiss">✕</button>
+  </div>
 </div>
 
 <script type="module" src="app.js"></script>

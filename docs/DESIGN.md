@@ -1210,6 +1210,12 @@ runs everything; nothing is sent out.
   `AudioContext`; back in front it resumes them (no tap needed once granted) and gives the frozen
   worker a fresh grace period before the watchdog may restart it. The gap is handled like any
   audio gap.
+- **Microphone refused:** a red banner that cannot be closed while the phone is not listening,
+  by reason: `denied` (permission state `denied`: the steps in Chrome's site settings; a
+  permission `change` to granted restarts the microphone), `dismissed` (*Try again*, a tap, so
+  Chrome asks again), `busy` (`NotReadableError`: another app has it; the watchdog also retries),
+  `none` (`NotFoundError`), `lost` (the track ended). The watchdog never asks again by itself
+  after a refusal.
 - **Not charging:** `navigator.getBattery()` (Chrome, no permission) is watched in phone mode;
   3 minutes off the charger turns the chip amber ("Not charging") and shows a banner with the
   battery level; closing it hides the banner only. Each new time off the charger warns again. The panel shows the power
