@@ -234,8 +234,8 @@ function buildFloors() {
   const key = floors.join("|") + (tr?.lang || "");
   if (key === lastFloorsKey) return;
   lastFloorsKey = key;
+  if (ui.floor && !floors.includes(ui.floor)) ui.floor = null; // (also the floor-only placeholder)
   if (!ui.floor && state.building.default_floor) ui.floor = state.building.default_floor;
-  if (ui.floor && !floors.includes(ui.floor)) ui.floor = null;
   const onRoute = onRouteSet();
   const chips = $("floor-chips");
   chips.textContent = "";
@@ -269,20 +269,24 @@ function onState(s) {
   render();
 }
 
-function showMessage(text, cls) {
+function showMessage(text, cls, invalid = !!text) {
   const m = $("message");
   m.hidden = !text;
   m.textContent = text || "";
   m.className = "message" + (cls ? " " + cls : "");
-  $("next").classList.toggle("invalid", !!text);
+  $("next").classList.toggle("invalid", invalid);
 }
 
 function reasonText() {
   const p = state.prediction;
-  if (p.reason === "outside_shabbat") {
+  const cal = state.calendar;
+  // a phone learning on a weekday: nothing can be learned until the Shabbat elevator runs
+  const waiting = p.reason === "learning" && cal?.enabled && cal.now && !cal.now.in_elevator_window;
+  if (p.reason === "outside_shabbat" || waiting) {
     const ns = placeSet() ? state.calendar?.next_span : null;
     return ns ? t("reason.outside_shabbat", { time: fmtDayTime(Date.parse(ns.window_start)) }) : t("reason.outside_shabbat_plain");
   }
+  if (p.reason === "learning" && phoneMode) return ""; // the learning card below says it, with the progress
   if (p.reason === "no_sync" && state.sync.state === "provisional") return t("reason.provisional");
   return t("reason." + (p.reason || "no_sync"));
 }
@@ -314,7 +318,7 @@ function render() {
   $("next").hidden = picking;
   document.querySelector(".text-panel").classList.toggle("picking", picking);
   $("btn-floor").hidden = !f || floorOnly();
-  renderNextTitle(f);
+  renderNextTitle(f, valid);
   const cd = $("countdown");
   if (!f) {
     showMessage("");
@@ -323,7 +327,7 @@ function render() {
   } else if (lostMs > STALE_HIDE_MS) {
     showMessage(t("reason.server_down", { ago: fmtAgo(lostMs) }), "bad");
   } else if (!valid) {
-    showMessage(reasonText(), state.prediction.reason === "elevator_paused" ? "warn" : "");
+    showMessage(reasonText(), state.prediction.reason === "elevator_paused" ? "warn" : "", true);
   } else {
     const n = nextArrival(tl, tl.anchor_time_ms, f, now);
     showMessage("");
@@ -400,14 +404,15 @@ function renderLeave(tl, f, n, now) {
 }
 
 let nextTitleKey = "";
-function renderNextTitle(f) {
-  const key = (f || "") + (tr?.lang || "") + floorOnly();
+function renderNextTitle(f, valid) {
+  const key = (f || "") + (tr?.lang || "") + floorOnly() + valid;
   if (key === nextTitleKey) return;
   nextTitleKey = key;
   const el = $("next-title");
   el.textContent = "";
   if (!f) return;
-  if (floorOnly()) { el.textContent = t("next.title_mine"); return; }
+  // a phone that knows only its own floor and has no prediction yet: say what it is doing
+  if (floorOnly()) { el.textContent = t(valid ? "next.title_mine" : "next.listening"); return; }
   // "Next arrival at floor {floor}" with the floor number emphasised
   const [before, after = ""] = t("next.title").split("{floor}");
   const num = document.createElement("bdi");
@@ -429,6 +434,8 @@ function updateDot() {
 let routeKey = "";
 function renderRoute(pos) {
   const strip = $("route-strip");
+  // a phone with no floors: the suggestion card already offers them
+  $("route").hidden = floorOnly() && !$("suggest").hidden;
   $("route-note").hidden = !floorOnly();
   strip.hidden = floorOnly();
   if (floorOnly()) return;
@@ -707,6 +714,9 @@ function maybeConnectDialog(force = false) {
   if (dlg.open || $("settings").open) return;
   $("connect-url").value = apiBase ?? "";
   $("connect-result").textContent = "";
+  // a page whose own server did not answer: the address is the thing to look at
+  $("connect-server").hidden = !apiBase;
+  $("connect-server-btn").setAttribute("aria-expanded", String(!!apiBase));
   dlg.showModal();
 }
 
@@ -714,6 +724,13 @@ function setupConnect() {
   const dlg = $("connect");
   dlg.addEventListener("close", () => { connectDismissed = true; });
   $("btn-connect-again").addEventListener("click", () => maybeConnectDialog(true));
+  // "I have a tracker server" opens the address field under it
+  $("connect-server-btn").addEventListener("click", () => {
+    const box = $("connect-server");
+    box.hidden = !box.hidden;
+    $("connect-server-btn").setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden) $("connect-url").focus();
+  });
   const test = async () => {
     const out = $("connect-result");
     const base = $("connect-url").value.trim();
@@ -724,19 +741,29 @@ function setupConnect() {
       : r.reason === "mixed_content" ? t("settings.test_mixed") : t("settings.test_fail");
     return r.ok;
   };
-  $("connect-test").addEventListener("click", test);
-  $("connect-save").addEventListener("click", async () => {
-    if (!(await test())) return;
+  const connect = async () => {
+    const btn = $("connect-save");
+    btn.disabled = true;
+    try {
+      if (!(await test())) return;
+    } finally {
+      btn.disabled = false;
+    }
     store.set("api", $("connect-url").value.trim());
     const u = new URL(location.href);
     u.searchParams.delete("api");
     location.href = u.toString();
-  });
-  $("connect-phone").addEventListener("click", () => {
+  };
+  $("connect-save").addEventListener("click", connect);
+  $("connect-url").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); connect(); } });
+  const toPhone = (fromFile) => {
     const u = new URL(location.href);
     u.searchParams.set("phone", "1");
+    if (fromFile) u.searchParams.set("import", "1");
     location.href = u.toString();
-  });
+  };
+  $("connect-phone").addEventListener("click", () => toPhone(false));
+  $("connect-import").addEventListener("click", () => toPhone(true));
 }
 
 async function setLang(v) {

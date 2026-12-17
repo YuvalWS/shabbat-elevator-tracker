@@ -270,8 +270,8 @@ def up_and_down(floors: list[str]) -> list[str]:
 
 
 def config_form(text: str) -> dict:
-    """The fields of the phone's setup form, from a config (what the form cannot show stays in
-    the config and is kept when the form is saved)."""
+    """The fields of the phone's setup screens, from a config (what they cannot show stays in
+    the config and is kept when they save)."""
     raw = parse_user_config(text)
     b, e, a, c = (_section(raw, k) for k in ("building", "elevator", "anchor", "calendar"))
     name = b.get("name")
@@ -279,14 +279,18 @@ def config_form(text: str) -> dict:
         name = next(iter(name.values()), "")
     floors = [str(x) for x in b.get("floors") or []]
     route = [str(x) for x in e.get("route") or []]
+    stops = e.get("dwell_overrides") if isinstance(e.get("dwell_overrides"), dict) else {}
     out = {
         "name": str(name or ""),
         "floor": "" if a.get("floor") is None else str(a["floor"]),
         "layout": layout_known(raw),
         "floors": _floors_text(floors) if floors else "",
+        "floor_list": floors,
         "route_kind": "custom" if route and route != up_and_down(floors) else "updown",
         "route": ", ".join(route),
+        "route_list": route,
         "dwell": e.get("dwell_seconds"),
+        "stops": {str(k): v for k, v in stops.items()},
         "place": "",
         "candle": c.get("candle_lighting_minutes"),
     }
@@ -309,75 +313,108 @@ def _num(v, what: str, lo: float, hi: float) -> float | None:
     return int(x) if x == int(x) else x
 
 
+def _floor_list(v) -> list[str]:
+    """Floors or stops from the page: a list, or text such as "0-8" or "G, 1-5"."""
+    if isinstance(v, (list, tuple)):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return parse_floors(v)
+
+
 def form_config(text: str, form: dict | str) -> str:
-    """The config with the form's fields written in (other keys are kept); checked like an import."""
+    """The config with the setup screens' fields written in (other keys are kept); checked like an
+    import. Only the groups the form carries change: "name"; "layout" (with floor, floors, route,
+    dwell and stops, the longer stops as {floor: seconds}); "dwell"; "place" (with its
+    coordinates and candle lighting)."""
     if isinstance(form, str):
         form = json.loads(form)
     raw = parse_user_config(text) if (text or "").strip() else {}
     b, e, a, c = (dict(_section(raw, k)) for k in ("building", "elevator", "anchor", "calendar"))
-    name = str(form.get("name") or "").strip()
-    if name:
-        b["name"] = name
-    else:
-        b.pop("name", None)
-    floor = str(form.get("floor") or "").strip()
-    old_route = e.get("route")
-    if form.get("layout"):
-        floors = parse_floors(form.get("floors"))
-        if len(floors) < 2:
-            raise FormError("floors_few", "Floors: enter at least two floors, bottom to top (for example 0-8)")
-        route = up_and_down(floors) if form.get("route_kind") != "custom" else parse_floors(form.get("route"))
-        if not floor:
-            raise FormError("floor_needed", "Your floor: needed with the building's floors")
-        if floor not in floors:
-            raise FormError("floor_not_in", f"Your floor: {floor} is not one of the floors ({', '.join(floors)})",
-                            floor=floor, floors=", ".join(floors))
-        if floor not in route:
-            raise FormError("floor_not_on_route", f"Your floor: the elevator does not stop at {floor} on this route",
-                            floor=floor)
-        b["floors"] = floors
-        e["route"] = route
-        # (written even when empty: the defaults hold the example building's lobby)
-        e["dwell_overrides"] = {k: v for k, v in (e.get("dwell_overrides") or {}).items() if str(k) in floors}
-    else:
-        for k in ("floors", "default_floor"):
-            b.pop(k, None)
-        for k in ("route", "dwell_overrides", "travel"):
-            e.pop(k, None)
-    if e.get("route") != old_route or floor != str(a.get("floor")):
-        a.pop("route_index", None)
-    if form.get("layout") and e["route"].count(floor) > 1 and a.get("route_index") is None:
-        # it stops here twice a round (up and down): the first visit, until someone says otherwise
-        a["route_index"] = e["route"].index(floor)
-    dwell = _num(form.get("dwell"), "dwell", 2, 300)
-    if dwell is None:
-        e.pop("dwell_seconds", None)
-    else:
-        e["dwell_seconds"] = dwell
-    if floor:
-        a["floor"] = floor
-    else:
-        a.pop("floor", None)
-    place = str(form.get("place") or "")
-    if place:
-        lat = _num(form.get("latitude"), "latitude", -90, 90)
-        lon = _num(form.get("longitude"), "longitude", -180, 180)
-        if lat is None or lon is None:
-            raise FormError("coords", "Place: enter both latitude and longitude, or choose a city")
-        c.update(latitude=lat, longitude=lon, israel=bool(form.get("israel", True)))
-        if place == "other":
-            c.pop("place", None)
+    if "name" in form:
+        name = str(form.get("name") or "").strip()
+        if name:
+            b["name"] = name
         else:
-            c["place"] = place
-        for k in ("elevation_m", "timezone"):
-            if form.get(k) not in (None, ""):
-                c[k] = form[k]
-        candle = _num(form.get("candle"), "candle", 0, 120)
-        if candle is not None:
-            c["candle_lighting_minutes"] = candle
-    else:
-        for k in ("latitude", "longitude", "elevation_m", "place", "candle_lighting_minutes", "israel"):
-            c.pop(k, None)
+            b.pop("name", None)
+    if "layout" in form or "floor" in form:
+        floor = str(form.get("floor") or "").strip()
+        old_route = e.get("route")
+        if form.get("layout"):
+            floors = _floor_list(form.get("floors"))
+            if len(floors) < 2:
+                raise FormError("floors_few", "Floors: enter at least two floors, bottom to top (for example 0-8)")
+            if len(set(floors)) != len(floors):
+                raise FormError("floors_twice", "Floors: each floor may appear only once")
+            route = up_and_down(floors) if form.get("route_kind", "updown") == "updown" else _floor_list(form.get("route"))
+            if len(set(route)) < 2:
+                raise FormError("route_few", "Route: the elevator needs at least two stops")
+            unknown = [f for f in route if f not in floors]
+            if unknown:
+                raise FormError("route_unknown", f"Route: {', '.join(unknown)} is not one of the floors",
+                                floors=", ".join(unknown))
+            if any(route[i] == route[(i + 1) % len(route)] for i in range(len(route))):
+                raise FormError("route_repeat", "Route: the same floor cannot come twice in a row")
+            if not floor:
+                raise FormError("floor_needed", "Your floor: needed with the building's floors")
+            if floor not in floors:
+                raise FormError("floor_not_in", f"Your floor: {floor} is not one of the floors ({', '.join(floors)})",
+                                floor=floor, floors=", ".join(floors))
+            if floor not in route:
+                raise FormError("floor_not_on_route", f"Your floor: the elevator does not stop at {floor} on this route",
+                                floor=floor)
+            b["floors"] = floors
+            b["default_floor"] = floor  # the screen opens on this phone's floor
+            e["route"] = route
+            if "stops" in form:
+                stops = {}
+                for k, v in (form.get("stops") or {}).items():
+                    if str(k) not in floors:
+                        continue
+                    stops[str(k)] = _num(v, "stop", 2, 600)
+                e["dwell_overrides"] = {k: v for k, v in stops.items() if v is not None}
+            else:
+                # (written even when empty: the defaults hold the example building's lobby)
+                e["dwell_overrides"] = {k: v for k, v in (e.get("dwell_overrides") or {}).items() if str(k) in floors}
+        else:
+            for k in ("floors", "default_floor"):
+                b.pop(k, None)
+            for k in ("route", "dwell_overrides", "travel"):
+                e.pop(k, None)
+        if e.get("route") != old_route or floor != str(a.get("floor")):
+            a.pop("route_index", None)
+        if form.get("layout") and e["route"].count(floor) > 1 and a.get("route_index") is None:
+            # it stops here twice a round (up and down): the first visit, until someone says otherwise
+            a["route_index"] = e["route"].index(floor)
+        if floor:
+            a["floor"] = floor
+        else:
+            a.pop("floor", None)
+    if "dwell" in form:
+        dwell = _num(form.get("dwell"), "dwell", 2, 300)
+        if dwell is None:
+            e.pop("dwell_seconds", None)
+        else:
+            e["dwell_seconds"] = dwell
+    if "place" in form:
+        place = str(form.get("place") or "")
+        if place:
+            lat = _num(form.get("latitude"), "latitude", -90, 90)
+            lon = _num(form.get("longitude"), "longitude", -180, 180)
+            if lat is None or lon is None:
+                raise FormError("coords", "Place: enter both latitude and longitude, or choose a city")
+            c.update(latitude=lat, longitude=lon, israel=bool(form.get("israel", True)))
+            if place == "other":
+                c.pop("place", None)
+            else:
+                c["place"] = place
+            for k in ("elevation_m", "timezone"):
+                if form.get(k) not in (None, ""):
+                    c[k] = form[k]
+            candle = _num(form.get("candle"), "candle", 0, 120)
+            if candle is not None:
+                c["candle_lighting_minutes"] = candle
+        else:
+            for k in ("latitude", "longitude", "elevation_m", "place", "candle_lighting_minutes", "israel"):
+                c.pop(k, None)
     for k, v in (("building", b), ("elevator", e), ("anchor", a), ("calendar", c)):
         if v:
             raw[k] = v
@@ -385,7 +422,7 @@ def form_config(text: str, form: dict | str) -> str:
             raw.pop(k, None)
     order = ["building", "elevator", "anchor", "calendar"]
     raw = {k: raw[k] for k in order if k in raw} | {k: v for k, v in raw.items() if k not in order}
-    head = ("# The building this phone listens in (written by the setup form; any key may be edited here).\n"
+    head = ("# The building this phone listens in (written by the setup screens; any key may be edited here).\n"
             "# Without building.floors and elevator.route the phone times only its own floor; without\n"
             "# calendar.latitude/longitude no Shabbat times are shown.\n")
     body = yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, default_flow_style=None, width=100) if raw else ""

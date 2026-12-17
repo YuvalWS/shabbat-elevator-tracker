@@ -23,7 +23,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest
-      - run: node --test tests/web/model.test.mjs
+      - run: node --test tests/web/*.test.mjs
       - run: for f in shabbat_elevator_tracker/web/*.js tools/*.js; do node --check "$f"; done
       - run: for f in deploy/lxc/*.sh deploy/proxmox/*.sh; do bash -n "$f"; done
 

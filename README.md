@@ -18,33 +18,38 @@ next arrival at every floor. It also knows when Shabbat and Yom Tov start and en
 
 ### On my phone, just for me
 
-1. On an Android phone, open **<https://yuvalws.github.io/shabbat-elevator-tracker/>** in Chrome
-   and choose **Set up this phone**.
-2. Fill in **your floor**, and your **city** if you want candle-lighting and havdalah times. That
-   is all; tap **Save and restart**, and allow the microphone when Chrome asks.
-3. Accept **Add to home screen** when the page offers it: the app then opens full screen, straight
-   into the tracker.
-4. Before Shabbat, put the phone near your front door, **plugged in**, with the app open and the
-   screen on. It learns the elevator's sound by itself during the first hour the elevator runs (the
-   header shows "Learning 12/60 min"), then counts down to the moment the elevator leaves your
-   floor. On the next Shabbat it already knows.
+1. On an Android phone, open **<https://yuvalws.github.io/shabbat-elevator-tracker/>** in Chrome,
+   choose **Listen on this phone** and allow the microphone. That is all: it is listening, with
+   nothing to fill in.
+2. It then offers to **finish the setup**, about a minute, all optional: **your city**
+   (candle-lighting and havdalah times), **your building** (the floors, the one the phone is on,
+   where the Shabbat elevator stops, and floors where it waits longer) and **Add to home screen**
+   (the app then opens full screen, straight into the tracker). Or **Skip for now**: the phone
+   button at the top has the same screens.
+3. Before Shabbat, put the phone near your front door, **plugged in**, with the app open and the
+   screen on. Nothing to tap on Shabbat: it learns the elevator's sound by itself during the first
+   hour the Shabbat elevator runs (the screen shows how far it got), then counts down to the
+   moment the elevator leaves your floor. On the next Shabbat it already knows.
+
+Moving to a new phone, or have a backup? Choose **I have a settings file** instead.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/phone-setup-1-choose-en.png" alt="The first visit asks where the times come from; choose Set up this phone" width="190"><br>1. Set up this phone</td>
-    <td align="center"><img src="docs/screenshots/phone-setup-2-form-en.png" alt="The setup form: your floor, the city and the candle-lighting minutes" width="190"><br>2. Your floor and city</td>
-    <td align="center"><img src="docs/screenshots/phone-setup-3-install-en.png" alt="The page offers to add the app to the home screen" width="190"><br>3. Add to home screen</td>
-    <td align="center"><img src="docs/screenshots/phone-setup-4-countdown-en.png" alt="The countdown to when the elevator leaves your floor, with the Shabbat times" width="190"><br>4. The countdown</td>
+    <td align="center"><img src="docs/screenshots/phone-setup-1-choose-en.png" alt="The first visit asks where the times come from: listen on this phone, or a tracker server" width="160"><br>1. Listen on this phone</td>
+    <td align="center"><img src="docs/screenshots/phone-setup-2-listening-en.png" alt="The phone is listening; it offers to finish the setup or skip it" width="160"><br>2. Listening, finish the setup?</td>
+    <td align="center"><img src="docs/screenshots/phone-setup-3-building-en.png" alt="The building wizard: where the Shabbat elevator stops, with the round shown" width="160"><br>3. Your building (optional)</td>
+    <td align="center"><img src="docs/screenshots/phone-setup-4-shabbat-en.png" alt="On Shabbat the screen only shows how far the learning got, with nothing to tap" width="160"><br>4. On Shabbat: learning</td>
+    <td align="center"><img src="docs/screenshots/phone-setup-5-countdown-en.png" alt="The countdown to the elevator reaching your floor, with the route" width="160"><br>5. The countdown</td>
   </tr>
 </table>
 
 Everything else is optional:
 
-- **The building's floors and the elevator's route** (tick *I know the building's floors and the
-  elevator's route*). Without them you see when the elevator leaves your floor (a few seconds
-  early, so you are there in time), but not where it is now or when it reaches other floors. If
-  the elevator stops at your floor twice in each round (up and again down), you see only one of
-  the two; enter the route to see both.
+- **The building's floors and the elevator's route** (*Finish setup* when it starts listening, or
+  *Floors and route* in the phone settings). Without them you see when the elevator leaves your
+  floor (a few seconds early, so you are there in time), but not where it is now or when it
+  reaches other floors. If the elevator stops at your floor twice in each round (up and again
+  down), you see only one of the two; set up the building to see both.
 - **The city.** Without it no candle-lighting or havdalah times are shown, and the phone expects
   the elevator from half an hour before Shabbat starts in Tel Aviv until half an hour after it ends.
 
@@ -174,15 +179,19 @@ prediction on its own screen. Nothing is sent anywhere, and after the first load
 without the internet.
 
 1. Open the generic site, <https://yuvalws.github.io/shabbat-elevator-tracker/>, on the phone, or `https://<your server>/?phone=1` (any copy of
-   this server works: it only serves the code), and choose **Set up this phone**. HTTPS is needed
-   for the microphone.
-2. Fill in the form: the floor the phone is on, and optionally the building's floors and the
-   elevator's route, and the city; or **Import** a config or a backup. *Edit as text* shows the
-   whole config (YAML) with every key the tracker reads. A config is checked before it is saved:
-   a mistake is shown and nothing changes. The elevator's sound is **not** assumed: the phone learns the cycle, the
-   buzz's frequency band and its level from the first hour it hears the elevator run, and shows
-   "learning" until then. (To skip that, give `detector.band_hz` from `calibrate`.)
-3. Right after the first setup the page offers **Add to home screen**: an installed page opens
+   this server works: it only serves the code), and choose **Listen on this phone**; or
+   **I have a settings file** to start from a config or a backup. HTTPS is needed for the
+   microphone.
+2. It listens at once, with no settings. The elevator's sound is **not** assumed: the phone learns
+   the cycle, the buzz's frequency band and its level from the first hour it hears the elevator
+   run, and shows its progress on the screen until then. (To skip that, give `detector.band_hz`
+   from `calibrate`.) Then, never during Shabbat, it offers to finish the setup or skip it: the
+   city, the building wizard (floors, the phone's floor, the stop order from the usual Shabbat
+   patterns or tapped in by hand, and longer stops) and the home screen. The progress is shown
+   only while the Shabbat elevator runs, with nothing to tap. The same screens are in the phone
+   settings, with *Edit as text* for the whole config (YAML) with every key the
+   tracker reads. A config is checked before it is saved: a mistake is shown and nothing changes.
+3. **Add to home screen** (the last setup step, or the phone settings): an installed page opens
    full screen, starts its audio again after a reload without a tap, and the browser keeps its
    storage.
 4. Leave it plugged in with the screen on (it keeps the screen awake itself), automatic
@@ -258,8 +267,8 @@ tracker follows one of the two sounds and may lock on the other; place the phone
 one visit buzzes, or check the first Shabbat's event log.
 
 A browser that has never reached its server (a first visit to a page without one, or a wrong
-address) is asked, after 8 seconds, where the times should come from: a server address, or this
-phone as the listener. A page with no server at all (the generic site) asks at once. A device
+address) is asked, after 8 seconds, where the times should come from: this phone as the listener,
+or a server address. A page with no server at all (the generic site) asks at once. A device
 that has reached its server before, or has a floor chosen, is never asked: if its server drops
 out (say during Shabbat) it only shows "server unreachable".
 
@@ -326,7 +335,7 @@ holds no addresses, names, paths or versions. It stays off (404) until `SET_ADMI
 ```bash
 pip install -e ".[dev]"
 pytest                                   # unit, synthetic audio, server, ingest
-node --test tests/web/model.test.mjs     # web model vs Python fixture
+node --test tests/web/*.test.mjs         # web model vs Python fixture, wizard routes
 node tools/browser_smoke.mjs             # phone page in desktop Chrome (headless, fake mic)
 sh tools/run-ha-tests.sh                 # Home Assistant tests (Docker)
 ```

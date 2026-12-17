@@ -241,10 +241,8 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .phone-sec { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
 .phone-sec p { margin: 0; }
 .phone-sec { scroll-margin-top: 76px; } /* below the dialog's own header when scrolled to */
-.phone-form { display: flex; flex-direction: column; gap: 14px; }
-.phone-form.busy { opacity: 0.5; pointer-events: none; }
 .pf-sub { display: flex; flex-direction: column; gap: 14px; padding-inline-start: 12px; border-inline-start: 3px solid var(--line); }
-.phone-form .field input[dir="ltr"] { text-align: start; }
+.settings-form .field input[dir="ltr"] { text-align: start; }
 .private-note::before { content: "\1F512\00A0"; } /* a lock */
 .next-note { color: var(--muted); font-size: 0.9em; margin: 0; }
 .phone-sec small { color: var(--muted); }
@@ -283,3 +281,79 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
   border-radius: 10px; padding: .6rem 1rem; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .phone-banner[hidden] { display: none; }
 .phone-banner span { flex: 1; }
+
+/* ---------- the start dialog: two big choices ---------- */
+.choices { display: flex; flex-direction: column; gap: 10px; }
+.settings-form button.choice { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 84px;
+  padding: 14px 16px; text-align: start; border: 2px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.settings-form button.choice:hover, .settings-form button.choice[aria-expanded="true"] { border-color: var(--accent); }
+.choice-icon { flex: none; color: var(--accent); }
+.choice-text { display: flex; flex-direction: column; gap: 2px; }
+.choice-text strong { font-size: 1.15rem; }
+.choice-text small { color: var(--muted); font-size: 0.92rem; line-height: 1.35; }
+.choice-more { padding: 4px 4px 0; }
+.actions.split { justify-content: space-between; align-items: center; }
+.settings-form button.text-btn { background: none; border: 0; padding: 0 4px; color: var(--accent); font-weight: 600; }
+.private-note { color: var(--muted); }
+
+/* ---------- phone mode: learning progress, the building suggestion, the welcome step ---------- */
+.learn-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--bg);
+  display: flex; flex-direction: column; gap: 6px; text-align: start; }
+.learn-head { display: flex; align-items: center; gap: 10px; font-size: 1.1rem; }
+.spinner { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line);
+  border-top-color: var(--accent); animation: spin 1.2s linear infinite; }
+.learn-card.waiting .spinner { animation: none; border-color: var(--line); }
+.learn-card progress { width: 100%; height: 12px; accent-color: var(--accent); }
+.learn-card small { color: var(--muted); line-height: 1.35; }
+.learn-card .progress-text { color: var(--text); font-weight: 700; font-size: 1rem; font-variant-numeric: tabular-nums; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.suggest { display: flex; align-items: center; gap: 10px; border: 1px solid var(--accent); border-radius: 12px;
+  padding: 8px 8px 8px 14px; background: var(--bg); text-align: start; }
+.suggest > span { flex: 1; }
+.suggest .primary { flex: none; min-height: 40px; border-radius: 10px; border: 1px solid var(--accent);
+  background: var(--accent); color: var(--accent-text); font-weight: 600; padding: 0 14px; cursor: pointer; }
+.suggest .icon-btn { min-width: 36px; min-height: 36px; border: 0; background: none; color: var(--muted); padding: 0; }
+.welcome-dlg .settings-form { padding-top: 22px; align-items: stretch; }
+.welcome-dlg h2 { text-align: center; }
+.welcome-dlg p { margin: 0; line-height: 1.45; }
+.welcome-ok { align-self: center; width: 56px; height: 56px; border-radius: 50%; background: var(--ok); color: var(--accent-text);
+  display: flex; align-items: center; justify-content: center; font-size: 1.8rem; font-weight: 800; }
+.welcome-dlg .actions button { flex: 1; }
+.welcome-dlg small { text-align: center; }
+
+/* ---------- phone mode: the building wizard ---------- */
+.wizard-dlg h3 { margin: 0; font-size: 1.25rem; }
+.wiz-step { display: flex; flex-direction: column; gap: 12px; }
+.wiz-dots { list-style: none; display: flex; gap: 6px; margin: 0; padding: 0; }
+.wiz-dots li { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.wiz-dots li.done, .wiz-dots li.now { background: var(--accent); }
+.steppers { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.stepper { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.stepper > span { font-weight: 600; }
+.stepper-ctl { display: flex; align-items: center; gap: 6px; }
+.settings-form .stepper-ctl button { width: 44px; padding: 0; font-size: 1.3rem; font-weight: 700; }
+.stepper-ctl input { width: 4.5em; min-height: 44px; text-align: center; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); font-weight: 700; font-size: 1.1rem; -moz-appearance: textfield; }
+.stepper-ctl input::-webkit-inner-spin-button, .stepper-ctl input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.wiz-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wiz-chips.pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); }
+.settings-form .wiz-chips .chip { min-height: 48px; min-width: 48px; font-size: 1.1rem; padding: 0 6px; background: var(--chip); }
+.wiz-chips.preview .chip { min-height: 32px; min-width: 32px; font-size: 0.9rem; cursor: default; }
+.settings-form .wiz-chips .chip[aria-checked="true"], .settings-form .wiz-chips .chip[aria-pressed="true"] {
+  background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.settings-form .wiz-chips .chip.mine { border: 2px solid var(--mine); }
+.route-options { display: flex; flex-direction: column; gap: 8px; }
+.settings-form button.route-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: start;
+  padding: 10px 14px; border: 2px solid var(--line); background: var(--bg); }
+.settings-form button.route-option[aria-checked="true"] { border-color: var(--accent); background: var(--chip); }
+.route-option small { color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wiz-custom { display: flex; flex-direction: column; gap: 8px; }
+.wiz-preview { display: flex; flex-direction: column; gap: 4px; }
+.wiz-preview .route-strip { direction: ltr; align-items: center; }
+.wiz-preview .arrow { color: var(--muted); font-size: 0.8rem; }
+.wiz-long-list { display: flex; flex-direction: column; gap: 8px; }
+.wiz-nav { position: sticky; bottom: 0; background: var(--panel); padding-block: 8px 0; }
+.wiz-nav #wiz-next { min-width: 7em; }
+.settings-form .message { font-size: 1rem; padding-block: 2px; }
+#btn-connect-again { min-height: 48px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent);
+  color: var(--accent-text); font-weight: 600; padding: 0 16px; cursor: pointer; }

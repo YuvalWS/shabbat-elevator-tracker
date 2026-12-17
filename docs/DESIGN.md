@@ -1205,8 +1205,10 @@ runs everything; nothing is sent out.
   buzz at 2.6-3.4 kHz is learned from the first hour, then tracked); `tools/pyodide_smoke.mjs`
   runs the same scenario (`tools/phone_smoke.py`) inside Pyodide in Node and checks it matches
   CPython exactly. `tools/browser_smoke.mjs` needs only Chrome: headless, muted, with Chrome's
-  fake microphone, it checks the first-visit dialog, the setup form starting the listener, and
-  runs the scenario in a module worker with the phone's own Pyodide (from its CDN), again
+  fake microphone, it checks the first-visit dialog, *Listen on this phone* listening with
+  nothing set up, the welcome step (city, building wizard, home screen, with no page reload;
+  and *Skip for now*), the learning card on Shabbat and on a weekday, starting from a settings
+  file, and runs the scenario in a module worker with the phone's own Pyodide (from its CDN), again
   compared with CPython. The scenario includes a phone moved after learning (the re-check).
 - **Background:** a test (Android 13, Chrome) showed Android silences the microphone of a
   background app and Chrome freezes the page (no chunks, timers stopped), while the recording stays
@@ -1254,12 +1256,46 @@ runs everything; nothing is sent out.
   server or phone mode is chosen; *Not now* holds for that load only, and a button under the
   message opens it again. Settings shows *Where the times come from* unfolded until then.
   Devices that have reached a server keep the old rule (never a dialog by itself).
-- **Setup form:** the phone panel edits the config through a form (floor; floors, route as "every
-  floor up and down" or a list, dwell; city from a list of Israeli cities or coordinates;
-  candle-lighting minutes; name). Python does both directions (`config_form`, `form_config`), so
-  keys the form does not show are kept, and the result is checked like an import. Form mistakes
-  carry a code (`FormError`) so the page shows them in its language. The YAML editor stays under
-  *Edit as text*.
+- **Onboarding:** the start dialog has two big choices, *Listen on this phone* and *I have a
+  tracker server* (which opens the address field), and a small *I have a settings file*.
+  *Listen on this phone* (`?phone=1`) saves a config with no keys and listens at once: the
+  minimum is no setup at all (floor only, no place, the sound learned). *I have a settings file*
+  (`?phone=1&import=1`) loads Python without listening and asks for a file (`.zip` backup,
+  `.yaml` config, `.json` learned sound, told apart by the extension); its ✕ goes back to the
+  start dialog.
+- **Setup is apart from learning** (`web/phone-setup.js`, phone mode only). Learning happens on
+  Shabbat, when nobody taps the phone, so on Shabbat the screen only shows; every question comes
+  before it.
+  - **Welcome** (`#phone-welcome`): once the phone first listens, if it has no city and no
+    floors, and not in the elevator window or issur melacha, "This phone is listening" offers
+    *Finish setup* (city, building wizard, then *Add to home screen* if not installed, each with
+    *Skip*) or *Skip for now*. It is shown once (`phone.welcomed`). Saving a step restarts only
+    the tracker on the new config (`_applyConfig`: the microphone stays open), so the steps
+    follow each other with no page reload.
+  - **Learning card** (`#learn-card`, display only): in the elevator window, a progress bar of
+    minutes heard, counted from the window's start (the phone buffers audio all week, so the
+    buffer alone would count weekday silence); outside it, "It learns during Shabbat" and where
+    to leave the phone. The header chip says "Learning n/m min" only in the window, and the
+    main line leaves the learning reason to the card.
+  - **Suggestion** (`#suggest`): once the sound is known and there are no floors, outside
+    Shabbat, a line offers the building wizard; its ✕ hides it for good. While the phone has no
+    prediction and no floors, the main title says "This phone is listening", and the route
+    section (only a hint there) is hidden while the suggestion shows.
+- **Building wizard** (`#wizard`): the lowest and highest floor (or names, `G, 1-8`), this
+  phone's floor (tapped), where the Shabbat elevator stops (every floor up and down; up only;
+  down only; even up and odd down; odd up and even down, from `web/setup-model.js`, the last two
+  only for numbered floors; or tapped in by hand, with undo), then the usual dwell and longer
+  stops per floor (`elevator.dwell_overrides`). Next is enabled only when a step is answered; a
+  route that skips this phone's floor is refused there. There are no made-up defaults except
+  the lowest floor 0 and a 10 s dwell. Floors are typed or stepped (any count; the chips wrap);
+  the route previews are cut after 14 stops, while the chosen round is shown whole.
+- **City dialog** (`#place`): a list of Israeli cities (with each city's candle-lighting custom)
+  or coordinates, and the name at the top.
+- **Partial writes:** both screens send only their group of fields to `form_config` (`name`,
+  `layout` with floor/floors/route/stops, `dwell`, `place`); everything else in the config is
+  kept, and the result is checked like an import. `config_form` reads the fields back (also as
+  lists). Mistakes carry a code (`FormError`) so the page shows them in its language. The YAML
+  editor stays under *Edit as text* in the phone settings.
 - **Known limits:** a tab Android kills is not restarted (an installed page restarts its audio
   after a reload without a tap; a plain tab needs one); the anchor floor visited twice per
   round is not handled (as on the server).

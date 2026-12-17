@@ -478,9 +478,27 @@ def test_the_form_writes_the_config_and_reads_it_back():
     assert back["layout"] and back["floors"] == "0-6" and back["route_kind"] == "updown"
     assert back["place"] == "jerusalem" and back["candle"] == 40 and back["dwell"] == 12
     # clearing the layout and the place goes back to the floor only
-    plain = yaml.safe_load(form_config(yaml.safe_dump(full), {"floor": "3"}))
+    plain = yaml.safe_load(form_config(yaml.safe_dump(full), {"floor": "3", "place": ""}))
     assert "building" not in plain and "route" not in plain.get("elevator", {})
     assert "latitude" not in plain.get("calendar", {})
+
+
+def test_each_setup_screen_changes_only_its_own_part():
+    text = form_config("", {"place": "jerusalem", "latitude": 31.778, "longitude": 35.235, "candle": 40})
+    # the building wizard: lists from the page, its own stop order and a longer stop at the lobby
+    f = {"layout": True, "floor": "4", "floors": ["G", "1", "2", "3", "4"], "route_kind": "custom",
+         "route": ["G", "2", "4", "3", "1"], "dwell": 8, "stops": {"G": 30, "9": 40}}
+    full = yaml.safe_load(form_config(text, f))
+    assert full["calendar"]["place"] == "jerusalem"  # the city stays
+    assert full["elevator"] == {"route": ["G", "2", "4", "3", "1"], "dwell_overrides": {"G": 30}, "dwell_seconds": 8}
+    assert full["anchor"] == {"floor": "4"} and full["building"]["default_floor"] == "4"
+    back = config_form(yaml.safe_dump(full))
+    assert back["floor_list"] == ["G", "1", "2", "3", "4"] and back["route_list"] == ["G", "2", "4", "3", "1"]
+    assert back["stops"] == {"G": 30}
+    # the city screen leaves the building alone
+    named = yaml.safe_load(form_config(yaml.safe_dump(full), {"name": "Home", "place": ""}))
+    assert named["elevator"] == full["elevator"] and named["building"]["name"] == "Home"
+    assert "latitude" not in named.get("calendar", {})
 
 
 @pytest.mark.parametrize("form, why", [
@@ -489,6 +507,11 @@ def test_the_form_writes_the_config_and_reads_it_back():
     ({"layout": True, "floors": "0-6", "floor": "3", "route_kind": "custom", "route": "0, 2, 4, 6"}, "floor_not_on_route"),
     ({"dwell": "x"}, "not_number"),
     ({"place": "other", "latitude": "32"}, "coords"),
+    ({"layout": True, "floors": ["0", "1", "1"], "floor": "1"}, "floors_twice"),
+    ({"layout": True, "floors": "0-3", "floor": "1", "route_kind": "custom", "route": ["0", "1", "1", "3"]}, "route_repeat"),
+    ({"layout": True, "floors": "0-3", "floor": "1", "route_kind": "custom", "route": ["0", "1", "7"]}, "route_unknown"),
+    ({"layout": True, "floors": "0-3", "floor": "1", "route_kind": "custom", "route": ["1"]}, "route_few"),
+    ({"layout": True, "floors": "0-3", "floor": "1", "stops": {"0": 900}}, "range"),
 ])
 def test_the_form_refuses_what_cannot_run(form, why):
     with pytest.raises(ValueError, match=why):

@@ -4,16 +4,24 @@
 // building config, the learned sound and the event log stay in this browser's storage, and
 // leave it only as files the user exports.
 // Opened with ?phone=1 (or from the first-visit dialog or Settings); ?phone=0 turns it off.
-// The panel (#phone in index.html) and the header chip (#btn-phone) are driven from here.
+// It starts listening at once, with no settings: the phone learns the elevator by itself, and a
+// welcome step (phone-setup.js) offers the city, the building's floors and the home screen next.
+// ?phone=1&import=1 starts from a file instead. The panel (#phone in index.html) and the header
+// chip (#btn-phone) are driven from here.
+
+import { InstallDialog, learning, MainCards, PlaceDialog, Welcome, Wizard } from "./phone-setup.js";
 
 const CONFIG_KEY = "phone.config";
-const OFFER_INSTALL_KEY = "phone.offerInstall"; // set by the first setup: offer "add to home screen" once
 const BACKUP_ASKED_KEY = "phone.backupAsked"; // the learned sound (its time) a backup was offered for
 const BACKUP_SKIP_KEY = "phone.backupSkip"; // an imported file: it is a backup already
 const WORKER_SILENCE_MS = 30000; // the worker posts its state at least every 10 s
 const AUDIO_SILENCE_MS = 20000;
 const UNPLUGGED_WARN_MS = 3 * 60 * 1000; // warn when a listening phone has been off the charger this long
 const DEFAULT_RATE = 16000;
+// "Listen on this phone": nothing is known yet, and nothing needs to be.
+const START_CONFIG = `# This phone listens: it learns the elevator's sound and cycle by itself.
+# The city and the building's floors are added from the setup steps on the screen.
+`;
 const TEMPLATE = `# The building this phone listens in. Everything is optional: the phone learns the
 # elevator's sound and cycle by itself during the first hour it hears the elevator run.
 anchor:
@@ -43,18 +51,6 @@ phone:
 #   band_hz: [600, 2200]
 #   threshold_db: 25
 `;
-
-// Places for the setup form: [id, latitude, longitude, elevation (m), candle lighting (minutes before
-// sunset, the usual local custom)]. Names come from the strings files (city.<id>).
-const CITIES = [
-  ["jerusalem", 31.778, 35.2354, 754, 40], ["tel_aviv", 32.0853, 34.7818, 10, 18], ["haifa", 32.794, 34.9896, 250, 30],
-  ["beer_sheva", 31.2518, 34.7913, 280, 18], ["bnei_brak", 32.0807, 34.8338, 30, 18], ["petah_tikva", 32.0871, 34.8875, 40, 18],
-  ["ramat_gan", 32.0823, 34.8106, 50, 18], ["holon", 32.0158, 34.7874, 30, 18], ["rishon_lezion", 31.973, 34.7925, 40, 18],
-  ["rehovot", 31.8928, 34.8113, 60, 18], ["ashdod", 31.8014, 34.6435, 30, 18], ["netanya", 32.3215, 34.8532, 30, 18],
-  ["herzliya", 32.1624, 34.8447, 30, 18], ["raanana", 32.1848, 34.8713, 50, 18], ["kfar_saba", 32.1782, 34.9076, 50, 18],
-  ["modiin", 31.8969, 35.0104, 250, 18], ["beit_shemesh", 31.747, 34.9881, 300, 18], ["elad", 32.0523, 34.951, 150, 18],
-  ["tiberias", 32.7922, 35.5312, -200, 18], ["eilat", 29.5577, 34.9519, 10, 18],
-];
 
 // The files a user can take out of the phone (to Downloads) and put back. Import of a building config also
 // takes learned-config.yaml (it names the sound, so the phone does not learn again).
@@ -128,11 +124,15 @@ export class LocalApiClient {
       navigator.storage.persist().then((ok) => { this.persisted = ok; this.panel.update(); });
     }
     if (!this.config) {
-      // first setup: Python loads in the background (for importing a file), nothing listens yet
-      this._startWorker(null, DEFAULT_RATE);
-      this._setTransport("setup");
-      this.panel.open("setup");
-      return;
+      if (new URLSearchParams(location.search).get("import")) {
+        // starting from a file: Python loads (to check it), nothing listens yet
+        this._startWorker(null, DEFAULT_RATE);
+        this._setTransport("setup");
+        this.panel.openImport();
+        return;
+      }
+      this.config = START_CONFIG;
+      lsSet(CONFIG_KEY, START_CONFIG);
     }
     await this.run(this.config);
     this.watchdog = setInterval(() => this._watch(), 5000);
@@ -148,7 +148,6 @@ export class LocalApiClient {
       } else this._resume();
     });
     window.addEventListener("pagehide", () => this.send("save"));
-    if (lsGet(OFFER_INSTALL_KEY)) this.panel.offerInstall();
   }
 
   stop() {
@@ -365,13 +364,20 @@ export class LocalApiClient {
       r = await this._call({ type: "check_config", text }, null, 20000);
     } catch { /* no worker to ask: the config is checked when the tracker starts */ }
     if (r && !r.ok) throw new Error(r.error);
-    this._applyConfig(text);
+    await this._applyConfig(text);
   }
 
-  _applyConfig(text) {
-    if (!this.config && !isStandalone()) lsSet(OFFER_INSTALL_KEY, "1");
+  /** Save the config and start the tracker on it. While listening, only the tracker restarts (the
+   *  microphone stays open, and the setup steps go on without a page reload); otherwise the page
+   *  starts again. */
+  async _applyConfig(text) {
     lsSet(CONFIG_KEY, text);
-    location.reload();
+    if (!this.config || !this.ctx || !this.worker) { reloadClean(); return; }
+    this.config = text;
+    this.send("save"); // what the tracker knows, before it stops
+    await new Promise((r) => setTimeout(r, 400));
+    this.everReady = false; // a config that does not start shows its error
+    this._startWorker(text, this.ctx.sampleRate);
   }
 
   /** The bytes of one file (see FILES), or null when there is none of that kind yet. */
@@ -388,7 +394,11 @@ export class LocalApiClient {
     if (!r.ok) throw new Error(r.error);
     if (kind !== "config") lsSet(BACKUP_SKIP_KEY, "1");
     if (r.config) this._applyConfig(r.config);
-    else location.reload();
+    else {
+      // a learned sound or a backup without a config: listen with no settings
+      if (!this.config) lsSet(CONFIG_KEY, START_CONFIG);
+      reloadClean();
+    }
     return r.message;
   }
 
@@ -421,6 +431,14 @@ function saveFile(name, data, mime) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+/** Start again (the tracker reads its files anew), without the one-time ?import=1. */
+function reloadClean() {
+  const u = new URL(location.href);
+  if (!u.searchParams.has("import")) { location.reload(); return; }
+  u.searchParams.delete("import");
+  location.replace(u.toString());
+}
+
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   navigator.serviceWorker.register(new URL("./phone-sw.js", import.meta.url)).catch((e) => console.warn("service worker", e));
@@ -436,6 +454,7 @@ export async function leavePhoneMode() {
   const u = new URL(location.href);
   u.searchParams.delete("phone");
   u.searchParams.delete("testaudio");
+  u.searchParams.delete("import");
   location.href = u.toString();
 }
 
@@ -470,18 +489,13 @@ class PhonePanel {
     $("phone-save").addEventListener("click", () => this._run($("phone-save"), async () => {
       await api.saveConfig($("phone-cfg").value);
     }));
-    $("pf-save").addEventListener("click", () => this._run($("pf-save"), async () => {
-      const r = await api._call({ type: "form_config", text: api.config || "", form: this._readForm() }, null, 90000);
-      if (!r.ok) throw new Error(this._formError(r.error));
-      await api.saveConfig(r.text);
-    }));
-    $("pf-layout").addEventListener("change", () => this._formVisibility());
-    $("pf-route-kind").addEventListener("change", () => this._formVisibility());
-    $("pf-place").addEventListener("change", () => {
-      const c = CITIES.find((x) => x[0] === $("pf-place").value);
-      if (c) $("pf-candle").value = c[4];
-      this._formVisibility();
-    });
+    this.wizard = new Wizard(api, this.t);
+    this.place = new PlaceDialog(api, this.t);
+    this.install = new InstallDialog(this.t, promptInstall);
+    this.welcome = new Welcome(api, this.t, { place: this.place, wizard: this.wizard, install: this.install, standalone: isStandalone });
+    this.cards = new MainCards(api, this.t, { wizard: this.wizard });
+    $("phone-wizard").addEventListener("click", () => { this.dlg.close(); this.wizard.open(); });
+    $("phone-place").addEventListener("click", () => { this.dlg.close(); this.place.open(); });
     $("phone-template").addEventListener("click", () => {
       if (!$("phone-cfg").value.trim() || confirm(this.t("phone.template_confirm"))) $("phone-cfg").value = TEMPLATE;
     });
@@ -494,13 +508,27 @@ class PhonePanel {
     window.addEventListener("appinstalled", () => this.update());
     this.dlg.addEventListener("close", () => this.setMessage(""));
 
-    const inst = $("phone-install");
-    $("phone-install-yes").addEventListener("click", async () => {
-      lsSet(OFFER_INSTALL_KEY, null);
-      inst.close();
-      if (!(await promptInstall())) this.open("install");
+    // starting from a file (?import=1): pick it, or listen without one; closing goes back to the start
+    const imp = $("phone-import");
+    $("phone-import-pick").addEventListener("click", async () => {
+      const kind = (name) => /\.zip$/i.test(name) ? "backup" : /\.json$/i.test(name) ? "learned" : "config";
+      const btn = $("phone-import-pick");
+      btn.disabled = true;
+      try {
+        await this._pick(async (file) => {
+          this.importing = true;
+          showIn($("phone-import-msg"), this.t("phone.form.loading"));
+          await api.importFile(kind(file.name), file);
+        });
+      } catch (e) {
+        this.importing = false;
+        showIn($("phone-import-msg"), String(e && e.message || e), "bad");
+      } finally {
+        btn.disabled = false;
+      }
     });
-    inst.addEventListener("close", () => lsSet(OFFER_INSTALL_KEY, null));
+    $("phone-import-skip").addEventListener("click", () => { this.importing = true; lsSet(CONFIG_KEY, START_CONFIG); reloadClean(); });
+    imp.addEventListener("close", () => { if (!this.importing) leavePhoneMode(); });
 
     $("phone-backup-yes").addEventListener("click", async () => {
       $("phone-backup").close();
@@ -523,94 +551,9 @@ class PhonePanel {
     if (lsGet(BACKUP_ASKED_KEY) === stamp) return;
     const cal = s.calendar;
     if (cal && cal.enabled && cal.now && (cal.now.in_elevator_window || cal.now.issur_melacha)) return;
-    if (this.dlg.open || $("phone-install").open || document.querySelector("dialog[open]")) return;
+    if (document.querySelector("dialog[open]")) return;
     lsSet(BACKUP_ASKED_KEY, stamp);
     $("phone-backup").showModal();
-  }
-
-  // ------------------------------------------------ the setup form
-  _fillPlaces(selected) {
-    const sel = $("pf-place");
-    sel.textContent = "";
-    sel.add(new Option(this.t("phone.form.place_none"), ""));
-    const names = CITIES.map((c) => [c[0], this.t("city." + c[0])]).sort((a, b) => a[1].localeCompare(b[1], document.documentElement.lang || undefined));
-    for (const [id, name] of names) sel.add(new Option(name, id));
-    sel.add(new Option(this.t("phone.form.place_other"), "other"));
-    sel.value = selected || "";
-  }
-
-  _formVisibility() {
-    $("pf-layout-box").hidden = !$("pf-layout").checked;
-    $("pf-twice").hidden = $("pf-layout").checked; // with the route, both visits are on the timeline
-    $("pf-route-field").hidden = $("pf-route-kind").value !== "custom";
-    const place = $("pf-place").value;
-    $("pf-other-box").hidden = place !== "other";
-    $("pf-candle-field").hidden = !place;
-  }
-
-  /** The form's fields from the current config (Python reads the YAML); empty for a first setup. */
-  async _fillForm() {
-    $("pf-name").placeholder = this.t("app.title");
-    const f = { name: "", floor: "", layout: false, floors: "", route_kind: "updown", route: "", dwell: null, place: "", candle: null };
-    const box = $("phone-form");
-    if (this.api.config) {
-      $("pf-loading").hidden = false;
-      box.classList.add("busy");
-      try {
-        const r = await this.api._call({ type: "config_form", text: this.api.config }, null, 90000);
-        if (!r.ok) throw new Error(r.error);
-        Object.assign(f, r.form);
-      } catch (e) {
-        this.setMessage(this.t("phone.form.unreadable", { error: String(e && e.message || e) }), "bad");
-        $("phone-cfg-box").open = true;
-      } finally {
-        $("pf-loading").hidden = true;
-        box.classList.remove("busy");
-      }
-    }
-    const v = (x) => (x === null || x === undefined ? "" : String(x));
-    $("pf-name").value = f.name;
-    $("pf-floor").value = f.floor;
-    $("pf-layout").checked = !!f.layout;
-    $("pf-floors").value = f.floors;
-    $("pf-route-kind").value = f.route_kind || "updown";
-    $("pf-route").value = f.route;
-    $("pf-dwell").value = v(f.dwell);
-    const known = f.place && CITIES.some((c) => c[0] === f.place);
-    this._fillPlaces(known ? f.place : f.place ? "other" : "");
-    $("pf-lat").value = v(f.latitude);
-    $("pf-lon").value = v(f.longitude);
-    $("pf-israel").checked = f.israel !== false;
-    $("pf-candle").value = v(f.candle ?? (known ? CITIES.find((c) => c[0] === f.place)[4] : ""));
-    this._formVisibility();
-  }
-
-  /** "form:<code>:<params>:<English>" from Python, in the page's language when there is a string for it. */
-  _formError(err) {
-    const m = /^form:(\w+):(\{.*?\}):([\s\S]*)$/.exec(String(err || ""));
-    if (!m) return err;
-    const key = "phone.form.err." + m[1];
-    let p = {};
-    try { p = JSON.parse(m[2]); } catch { /* keep {} */ }
-    if (p.what) p.what = this.t("phone.form." + p.what);
-    const text = this.t(key, p);
-    return text === key ? m[3] : text;
-  }
-
-  _readForm() {
-    const place = $("pf-place").value;
-    const f = {
-      name: $("pf-name").value.trim(), floor: $("pf-floor").value.trim(), layout: $("pf-layout").checked,
-      floors: $("pf-floors").value, route_kind: $("pf-route-kind").value, route: $("pf-route").value,
-      dwell: $("pf-dwell").value, place, candle: $("pf-candle").value,
-    };
-    const c = CITIES.find((x) => x[0] === place);
-    if (c) Object.assign(f, { latitude: c[1], longitude: c[2], elevation_m: c[3], israel: true, timezone: "Asia/Jerusalem" });
-    else if (place === "other") {
-      Object.assign(f, { latitude: $("pf-lat").value, longitude: $("pf-lon").value, israel: $("pf-israel").checked,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jerusalem" });
-    }
-    return f;
   }
 
   _buildFiles() {
@@ -656,6 +599,11 @@ class PhonePanel {
   }
 
   _import(f) {
+    return this._pick(async (file) => this.setMessage(await this.api.importFile(f.kind, file), "ok"));
+  }
+
+  /** Android's file picker; then fn(file). Resolves when that is done or the picker was closed. */
+  _pick(fn) {
     return new Promise((resolve, reject) => {
       const p = this.picker;
       p.value = "";
@@ -663,13 +611,12 @@ class PhonePanel {
         const file = p.files && p.files[0];
         if (!file) { resolve(); return; }
         try {
-          const msg = await this.api.importFile(f.kind, file);
-          this.setMessage(msg, "ok");
+          await fn(file);
           resolve();
         } catch (e) { reject(e); }
       };
       p.click();
-      // a closed picker sends no event: the button is released when the dialog gets focus back
+      // a closed picker sends no event: the button is released when the page gets focus back
       window.addEventListener("focus", () => setTimeout(() => { if (!p.files || !p.files.length) resolve(); }, 1000), { once: true });
     });
   }
@@ -703,31 +650,22 @@ class PhonePanel {
     this.update();
   }
 
-  /** Once, after the first setup: suggest adding the app to the home screen. */
-  offerInstall() {
-    if (isStandalone()) { lsSet(OFFER_INSTALL_KEY, null); return; }
-    // the browser's install event comes a moment after the page loads
-    setTimeout(() => {
-      if (isStandalone() || this.dlg.open) return;
-      const can = !!(window.__install && window.__install.evt);
-      $("phone-install-manual2").hidden = can; // no install event (another browser): the menu steps
-      $("phone-install-yes").hidden = !can;
-      $("phone-install").showModal();
-    }, 3000);
+  /** ?import=1 with nothing set up yet: the first setup from a file. */
+  openImport() {
+    $("phone-import").showModal();
+    this.update();
   }
 
-  /** where: setup (no config yet), error (a config that does not start), status, install */
+  /** where: error (a config that does not start), status, install */
   open(where) {
     const cfg = this.api.config;
     $("phone-cfg").value = cfg || TEMPLATE;
     $("phone-cfg-box").open = where === "error";
-    this._fillForm();
     $("phone-install-manual").hidden = true;
-    $("pf-mic-note").hidden = !!cfg; // the first setup: the microphone question comes next
     if (where === "error") this.setMessage(this.t("phone.engine_error", { detail: this.api.engine.detail }), "bad");
     if (!this.dlg.open) this.dlg.showModal();
     this.update(); // (fills the panel only while it is open)
-    const target = { setup: "phone-sec-building", error: "phone-sec-building", install: "phone-sec-install" }[where];
+    const target = { error: "phone-sec-building", install: "phone-sec-install" }[where];
     if (target) $(target).scrollIntoView({ block: "start" });
     else this.dlg.scrollTop = 0;
   }
@@ -744,9 +682,8 @@ class PhonePanel {
     if (a.ctx && a.ctx.state !== "running") return { text: t("phone.chip.tap"), cls: "warn" };
     if (a.unplugged()) return { text: t("phone.chip.unplugged"), cls: "warn" };
     if (!ph) return { text: t("phone.chip.starting"), cls: "" };
-    if (ph.learning) {
-      return { text: t("phone.chip.learning", { n: Math.min(Math.floor(ph.buffered_minutes), ph.needed_minutes), m: ph.needed_minutes }), cls: "" };
-    }
+    const l = learning(s);
+    if (l && l.inWindow) return { text: t("phone.chip.learning", { n: l.n, m: l.m }), cls: "" };
     return { text: t("phone.chip.listening"), cls: "ok" };
   }
 
@@ -761,6 +698,10 @@ class PhonePanel {
     if (warn) $("phone-battery-text").textContent = t("phone.battery_warning", { level: Math.round(a.battery.level * 100) });
     $("phone-battery").hidden = !warn;
     this._maybeAskBackup();
+    this.cards.update();
+    this.welcome.maybe();
+    if ($("phone-import").open) $("phone-import-loading").hidden = a.engine.phase === "ready" || a.engine.phase === "error";
+    $("phone-import-pick").disabled = !$("phone-import").open || (a.engine.phase !== "ready" && a.engine.phase !== "error");
     // not listening: a warning that stays until it is fixed, with the way to fix it
     const micOff = a.config && (a.mic.state === "blocked" || a.mic.state === "lost");
     if (micOff) {
@@ -816,10 +757,11 @@ class PhonePanel {
     else if (!ph) soundText = "…";
     else if (ph.sound_in_config) soundText = t("phone.sound.from_config");
     else if (ph.learning) {
-      prog.hidden = false;
-      prog.max = ph.needed_minutes;
-      prog.value = Math.min(ph.buffered_minutes, ph.needed_minutes);
-      soundText = t("phone.sound.learning", { n: Math.floor(ph.buffered_minutes), m: ph.needed_minutes });
+      const l = learning(s);
+      prog.hidden = !l.inWindow;
+      prog.max = l.m;
+      prog.value = l.n;
+      soundText = l.inWindow ? t("phone.sound.learning", { n: l.n, m: l.m }) : t("learn.waiting_hint");
       if (ph.last_try) soundText += " " + t("phone.sound.last_try", { time: fmtTime(ph.last_try.at), why: ph.last_try.why });
     } else if (ph.learned) {
       const l = ph.learned;
@@ -853,6 +795,12 @@ class PhonePanel {
     // install
     $("phone-sec-install").hidden = isStandalone();
   }
+}
+
+function showIn(el, text, cls) {
+  el.hidden = !text;
+  el.textContent = text || "";
+  el.className = "message" + (cls ? " " + cls : "");
 }
 
 function fmtTime(s) {

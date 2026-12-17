@@ -1,8 +1,11 @@
 // Checks the phone page in desktop Chrome, with nothing to install (no npm, no phone):
 //
-//   1. the page: a first visit with no server asks where the times come from, asks again after a
-//      reload, and shows the note that the sound stays on the phone; the phone setup form (floor
-//      and city only) starts the listener on Chrome's fake microphone;
+//   1. the page: a first visit with no server asks where the times come from (two big choices,
+//      the note that the sound stays on the phone), asks again after a reload; "Listen on this
+//      phone" listens at once on Chrome's fake microphone with nothing set up; the welcome step
+//      then sets the city, the building (wizard) and the home screen, or is skipped; on Shabbat
+//      the screen shows only the learning progress;
+//      "I have a settings file" starts from a file;
 //   2. the engine: tools/phone_smoke.py in a module worker with the same Pyodide the phone
 //      loads, compared with a CPython run of it (see tools/smoke_check.mjs).
 //
@@ -12,7 +15,7 @@
 // Pyodide comes from its CDN, as on a phone; a profile kept in the temp folder caches it.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -166,46 +169,143 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? ": " + detail : ""}`);
 };
 
-async function pageChecks(chrome, origin) {
+const LISTENING = `(() => { const a = window.__api;
+  return !!(a && a.engine && a.engine.phase === "ready" && a.lastState && a.mic && a.mic.state === "on"
+    && Date.now() - a.lastChunkAt < 3000); })()`;
+const STATE = "JSON.stringify({ c: window.__api.config, s: window.__api.lastState })";
+
+async function step(name, fn) {
+  try {
+    const r = await fn();
+    check(name, r === undefined ? true : !!r.ok, r && r.detail);
+  } catch (e) {
+    check(name, false, e.message);
+  }
+}
+
+/** A new phone: leave the page first (a running page would write its storage back), then clear it. */
+async function reset(tab, origin) {
+  await tab.go("about:blank");
+  await tab.s("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {});
+}
+
+async function pageChecks(chrome, origin, work) {
   const tab = await openTab(chrome, origin + "/");
   const dialogOpen = "document.getElementById('connect').open";
-  await tab.waitFor(dialogOpen, 10000, "the connect dialog").then(() => check("no server: asks where the times come from", true),
-    (e) => check("no server: asks where the times come from", false, e.message));
-  check("the connect dialog says the sound stays on the phone", await tab.evaluate(
+  await step("no server: asks where the times come from", () => tab.waitFor(dialogOpen, 10000, "the connect dialog"));
+  check("two big choices: this phone or a server", await tab.evaluate(
+    "[...document.querySelectorAll('#connect button.choice')].filter((e) => e.offsetParent).length === 2"));
+  check("the start dialog says the sound stays on the phone", await tab.evaluate(
     "[...document.querySelectorAll('#connect .private-note')].some((e) => e.offsetParent && e.textContent.length > 20)"));
+  check("a settings file is one tap away", await tab.evaluate("!!document.getElementById('connect-import').offsetParent"));
+  await tab.evaluate("document.getElementById('connect-server-btn').click()");
+  check("the server choice asks for its address", await tab.evaluate("!!document.getElementById('connect-url').offsetParent"));
   await tab.evaluate("document.querySelector('#connect .actions button[value=close]').click()");
-  await tab.waitFor("!document.getElementById('connect-again').hidden", 3000).then(
-    () => check("Not now leaves a button to ask again", true), (e) => check("Not now leaves a button to ask again", false, e.message));
+  await step("Not now leaves a button to ask again", () => tab.waitFor("!document.getElementById('connect-again').hidden", 3000));
   await tab.go(origin + "/");
-  await tab.waitFor(dialogOpen, 10000).then(() => check("a reload asks again", true), (e) => check("a reload asks again", false, e.message));
+  await step("a reload asks again", () => tab.waitFor(dialogOpen, 10000));
 
-  await tab.go(origin + "/?phone=1");
-  await tab.waitFor("document.getElementById('phone').open && !document.getElementById('pf-floor').closest('.busy')", 20000, "the setup form")
-    .then(() => check("phone mode opens the setup form", true), (e) => check("phone mode opens the setup form", false, e.message));
-  check("the form says what happens with the microphone", await tab.evaluate("!!document.getElementById('pf-mic-note').offsetParent"));
-  await tab.evaluate(`(() => {
-    const $ = (id) => document.getElementById(id);
-    $("pf-floor").value = "3";
-    $("pf-place").value = "jerusalem";
-    $("pf-place").dispatchEvent(new Event("change"));
-    $("pf-save").click();
-  })()`);
-  const listening = `(() => { const a = window.__api;
-    return !!(a && a.engine && a.engine.phase === "ready" && a.lastState && a.mic && a.mic.state === "on"
-      && Date.now() - a.lastChunkAt < 3000); })()`;
-  try {
-    await tab.waitFor(listening, 240000, "the engine to start and hear the fake microphone");
-    const st = await tab.evaluate("JSON.stringify({ c: window.__api.config, s: window.__api.lastState })").then(JSON.parse);
-    check("floor and city alone start the listener", true);
-    check("the saved config holds the floor and the city", /floor: '?3'?/.test(st.c) && /latitude/.test(st.c), st.c.slice(-200));
-    check("no floor plan: the page times the phone's own floor", st.s.layout && st.s.layout.floors_known === false);
-    check("a city: the Shabbat times are shown", st.s.calendar.location_set === true);
-    check("a new phone learns the sound first", st.s.phone.learning === true);
-  } catch (e) {
-    check("floor and city alone start the listener", false, e.message);
-  }
+  // "Listen on this phone": nothing to fill in
+  await tab.evaluate("document.getElementById('connect-phone').click()");
+  await step("Listen on this phone listens at once, with nothing set up", async () => {
+    await tab.waitFor(LISTENING, 240000, "the engine to start and hear the fake microphone");
+    const st = await tab.evaluate(STATE).then(JSON.parse);
+    return { ok: st.s.layout.floors_known === false && st.s.calendar.location_set === false && st.s.phone.learning === true
+      && !/^\s*\w+:/m.test(st.c), detail: st.c }; // no settings at all, only a comment
+  });
+  await tab.evaluate("window.__sameLoad = true"); // the setup steps must not reload the page
+  await step("once listening, a welcome offers to finish the setup or skip it", async () => {
+    await tab.waitFor("document.getElementById('phone-welcome').open", 15000, "the welcome step");
+    const g = await tab.evaluate(`({ title: document.getElementById('next-title').textContent,
+      card: !document.getElementById('learn-card').hidden, buttons: document.querySelectorAll('#learn-card button').length })`);
+    return { ok: /listening/i.test(g.title) && g.card && g.buttons === 0, detail: JSON.stringify(g) };
+  });
+
+  // Finish setup: the city, then the building, then the home screen, with no reload in between
+  await tab.evaluate("document.getElementById('welcome-go').click()");
+  await tab.waitFor("document.getElementById('place').open && !document.getElementById('pf-save').disabled", 30000, "the city step");
+  check("the city step can be skipped", await tab.evaluate("/skip/i.test(document.getElementById('place-cancel').textContent)"));
+  await tab.evaluate(`(() => { const s = document.getElementById("pf-place"); s.value = "jerusalem"; s.dispatchEvent(new Event("change"));
+    document.getElementById("pf-save").click(); })()`);
+  await tab.waitFor("document.getElementById('wizard').open && document.getElementById('wiz-msg').hidden", 60000, "the building step");
+  const wiz = (js) => tab.evaluate(`(() => { const $ = (id) => document.getElementById(id); ${js} })()`);
+  check("the building step can be skipped too", await wiz("return !$('wiz-back').hidden && /skip/i.test($('wiz-back').textContent)"));
+  check("the wizard waits for the highest floor", await wiz("return $('wiz-next').disabled"));
+  await wiz("const i = $('wiz-hi').querySelector('input'); i.value = '6'; i.dispatchEvent(new Event('input')); $('wiz-next').click();");
+  check("floors 0 to 6, then: which floor is this phone on", await wiz(
+    "return $('wiz-mine').children.length === 7 && !$('wiz-mine').closest('.wiz-step').hidden && $('wiz-next').disabled"));
+  await wiz("[...$('wiz-mine').children].find((b) => b.textContent === '3').click(); $('wiz-next').click();");
+  await wiz("[...$('wiz-routes').children].find((b) => b.textContent.includes('6 → 4')).click()"); // odd up, even down
+  check("the usual stop orders, with the round shown", await wiz(
+    "return $('wiz-routes').children.length === 6 && $('wiz-route-strip').textContent.replace(/→/g, ' ').split(/\\s+/).filter(Boolean).join(',') === '1,3,5,6,4,2,0'"));
+  await wiz("[...$('wiz-routes').children].pop().click(); for (const f of ['0', '2']) [...$('wiz-custom-floors').children].find((b) => b.textContent === f).click();");
+  check("a route that skips this phone's floor is refused", await wiz("return $('wiz-next').disabled && !$('wiz-route-msg').hidden"));
+  await wiz("for (const f of ['4', '6', '5', '3', '1']) [...$('wiz-custom-floors').children].find((b) => b.textContent === f).click(); $('wiz-next').click();");
+  await wiz("[...$('wiz-long-floors').children].find((b) => b.textContent === '0').click(); $('wiz-next').click();");
+  await step("then the home screen, last", () => tab.waitFor("document.getElementById('phone-install').open", 30000, "the home screen step"));
+  await tab.evaluate("document.querySelector('#phone-install button[value=close]').click()");
+  await step("the setup saved the city, the floors, the order and a longer stop, without a reload", async () => {
+    await tab.waitFor(`${LISTENING} && window.__api.lastState.layout.floors_known === true && window.__api.lastState.calendar.location_set === true`,
+      120000, "the tracker on the new config");
+    const st = await tab.evaluate(STATE).then(JSON.parse);
+    const ok = /route: \['0', '2', '4', '6', '5', '3', '1'\]/.test(st.c) && /dwell_overrides: \{'0': 30\}/.test(st.c)
+      && /floor: '3'/.test(st.c) && /place: jerusalem/.test(st.c) && await tab.evaluate("window.__sameLoad === true");
+    return { ok, detail: st.c };
+  });
+  check("the main screen opens on the phone's floor", await tab.evaluate("/3/.test(document.getElementById('next-title').textContent)"));
+
+  // during Shabbat the screen only shows: progress, no questions, no buttons
+  const fake = (patch) => tab.evaluate(`(() => { const a = window.__api; const s = structuredClone(a.lastState); (${patch})(s);
+    a.lastState = s; a.onState(s); a.panel.update(); })()`);
+  await tab.evaluate("localStorage.removeItem('phone.welcomed')");
+  await fake(`(s) => { s.layout.floors_known = false; s.calendar.location_set = false; s.phone.learning = true; s.phone.learned = null;
+    s.phone.buffered_minutes = 200; s.calendar.now = { ...s.calendar.now, in_elevator_window: true, issur_melacha: true };
+    s.calendar.current_span = { window_start: new Date(Date.now() - 23.5 * 60000).toISOString() }; }`);
+  await step("on Shabbat: the learning progress (minutes since the elevator started), and no welcome", async () => {
+    const g = await tab.evaluate(`({ bar: !document.getElementById('learn-bar').hidden, text: document.getElementById('learn-progress').textContent,
+      welcome: document.getElementById('phone-welcome').open, chip: document.getElementById('phone-chip-text').textContent,
+      buttons: document.querySelectorAll('#learn-card button').length, suggest: !document.getElementById('suggest').hidden })`);
+    return { ok: g.bar && /23/.test(g.text) && /23/.test(g.chip) && !g.welcome && !g.buttons && !g.suggest, detail: JSON.stringify(g) };
+  });
+  await fake(`(s) => { s.calendar.now = { ...s.calendar.now, in_elevator_window: false, issur_melacha: false }; }`);
+  check("on a weekday: it says it learns during Shabbat, with no progress bar", await tab.evaluate(
+    "document.getElementById('learn-bar').hidden && document.getElementById('learn-card').classList.contains('waiting')"));
+  await fake(`(s) => { s.phone.learning = false; s.phone.learned = { at: 1, cycle_seconds: 404 }; s.layout.floors_known = false; }`);
+  check("after Shabbat, once it knows the sound: a suggestion to set up the building", await tab.evaluate(
+    "!document.getElementById('suggest').hidden && document.getElementById('learn-card').hidden"));
+  await tab.evaluate("document.getElementById('phone-welcome').open && document.getElementById('phone-welcome').close()");
   check("no errors in the page", tab.errors.length === 0, tab.errors.join(" | "));
-  await tab.s("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {});
+  await reset(tab, origin);
+
+  // Skip for now: straight to the main screen
+  await tab.go(origin + "/?phone=1");
+  await step("Skip for now goes straight to the main screen", async () => {
+    await tab.waitFor("document.getElementById('phone-welcome').open", 240000, "the welcome step");
+    await tab.evaluate("document.getElementById('welcome-skip').click()");
+    await new Promise((r) => setTimeout(r, 1500));
+    return { ok: await tab.evaluate("!document.querySelector('dialog[open]') && localStorage.getItem('phone.welcomed') === '1'") };
+  });
+  await reset(tab, origin);
+
+  // "I have a settings file": a new phone from an exported config
+  const file = join(work, "elevator-config.yaml");
+  writeFileSync(file, "anchor: {floor: '2'}\ncalendar: {latitude: 32.0853, longitude: 34.7818}\n");
+  await tab.go(origin + "/");
+  await tab.waitFor(dialogOpen, 10000, "the connect dialog");
+  await tab.evaluate("document.getElementById('connect-import').click()");
+  await step("I have a settings file: asks for it, ready once Python has loaded", () =>
+    tab.waitFor("document.getElementById('phone-import').open && !document.getElementById('phone-import-pick').disabled", 120000, "the file dialog"));
+  await tab.evaluate("document.getElementById('phone-import-pick').click()");
+  const { root: doc } = await tab.s("DOM.getDocument");
+  const { nodeId } = await tab.s("DOM.querySelector", { nodeId: doc.nodeId, selector: "#phone-file" });
+  await tab.s("DOM.setFileInputFiles", { nodeId, files: [file] });
+  await step("the file is checked, saved and listened with", async () => {
+    await tab.waitFor(`${LISTENING} && window.__api.lastState.calendar.location_set === true`, 120000, "the restart from the file");
+    const st = await tab.evaluate(STATE + " + location.search").then((x) => x);
+    return { ok: /floor: '2'/.test(st) && !/import=/.test(st), detail: st.slice(-200) };
+  });
+  check("no errors in the page", tab.errors.length === 0, tab.errors.join(" | "));
+  await reset(tab, origin);
   await tab.close();
 }
 
@@ -237,7 +337,7 @@ const server = await serve(site);
 const origin = `http://127.0.0.1:${server.address().port}`;
 const chrome = await launchChrome();
 try {
-  await pageChecks(chrome, origin);
+  await pageChecks(chrome, origin, work);
   await engineCheck(chrome, origin, cpython);
 } catch (e) {
   check("the run itself", false, String((e && e.stack) || e));

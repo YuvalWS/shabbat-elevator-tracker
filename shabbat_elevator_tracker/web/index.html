@@ -56,6 +56,22 @@
         <div class="row" id="connect-again" hidden><button type="button" class="primary" id="btn-connect-again" data-i18n="connect.again">Set up a listener or choose a server</button></div>
       </div>
 
+      <!-- phone mode (phone-setup.js): learning progress (display only: it fills during Shabbat) -->
+      <section class="learn-card" id="learn-card" aria-live="polite" hidden>
+        <div class="learn-head"><span class="spinner" aria-hidden="true"></span><strong id="learn-title"></strong></div>
+        <progress id="learn-bar" max="60" value="0"></progress>
+        <small class="progress-text" id="learn-progress"></small>
+        <small id="learn-hint"></small>
+      </section>
+      <!-- phone mode, never during Shabbat: the sound is known, the building is not -->
+      <div class="suggest" id="suggest" hidden>
+        <span data-i18n="suggest.building">It knows your elevator now. Set up your building to see where the elevator is, floor by floor.</span>
+        <button type="button" class="primary" id="suggest-btn" data-i18n="suggest.building_btn">Set up</button>
+        <button type="button" class="icon-btn" id="suggest-x" data-i18n-title="guide.hide" aria-label="Hide">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
       <div class="status" id="status" aria-live="polite">
         <span id="status-sync"></span>
         <span class="sep">·</span>
@@ -186,7 +202,7 @@
 
 <!-- First visit only (never on a device that has reached its server before, so never mid-Shabbat):
      where should the elevator times come from? -->
-<dialog id="connect">
+<dialog id="connect" class="start-dlg">
   <form method="dialog" class="settings-form">
     <div class="dlg-head">
       <h2 data-i18n="connect.title">Where do the elevator times come from?</h2>
@@ -194,20 +210,30 @@
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
-    <p id="connect-text" data-i18n="connect.text"></p>
-    <div class="field"><strong data-i18n="connect.server_title">A tracker server</strong>
-      <small data-i18n="connect.server_text"></small>
-      <span class="row"><input id="connect-url" type="url" dir="ltr" inputmode="url" placeholder="https://…" autocomplete="off">
-      <button type="button" id="connect-test" data-i18n="settings.test">Test</button></span>
-      <output id="connect-result"></output>
-      <span class="row"><button type="button" id="connect-save" data-i18n="connect.use_server">Use this server</button></span>
+    <p class="muted" id="connect-text" data-i18n="connect.text"></p>
+    <div class="choices">
+      <button type="button" class="choice" id="connect-phone">
+        <svg class="choice-icon" viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/><path d="M10 8.5a2.5 2.5 0 0 1 4 0M8.5 6.5a5 5 0 0 1 7 0"/></g></svg>
+        <span class="choice-text"><strong data-i18n="connect.use_phone">Listen on this phone</strong>
+          <small data-i18n="connect.phone_text"></small></span>
+      </button>
+      <button type="button" class="choice" id="connect-server-btn" aria-expanded="false" aria-controls="connect-server">
+        <svg class="choice-icon" viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></g></svg>
+        <span class="choice-text"><strong data-i18n="connect.server_title">I have a tracker server</strong>
+          <small data-i18n="connect.server_text"></small></span>
+      </button>
+      <div class="choice-more" id="connect-server" hidden>
+        <label class="field"><span data-i18n="connect.server_address">Server address</span>
+          <span class="row"><input id="connect-url" type="url" dir="ltr" inputmode="url" placeholder="https://…" autocomplete="off">
+          <button type="button" class="primary" id="connect-save" data-i18n="connect.use_server">Connect</button></span>
+          <output id="connect-result"></output></label>
+      </div>
     </div>
-    <div class="field"><strong data-i18n="connect.phone_title">This phone listens</strong>
-      <small data-i18n="connect.phone_text"></small>
-      <small class="private-note" data-i18n="phone.private"></small>
-      <span class="row"><button type="button" id="connect-phone" data-i18n="connect.use_phone">Set up this phone</button></span>
+    <small class="private-note" data-i18n="phone.private"></small>
+    <div class="actions split">
+      <button type="button" class="text-btn" id="connect-import" data-i18n="connect.import">I have a settings file</button>
+      <button value="close" data-i18n="connect.later">Not now</button>
     </div>
-    <div class="actions"><button value="close" data-i18n="connect.later">Not now</button></div>
   </form>
 </dialog>
 
@@ -246,52 +272,9 @@
     <section class="phone-sec" id="phone-sec-building">
       <h3 class="small-title" data-i18n="phone.sec.building">Building</h3>
       <p id="phone-building-text"></p>
-      <div class="phone-form" id="phone-form">
-        <small id="pf-loading" data-i18n="phone.form.loading" hidden>Loading…</small>
-        <label class="field"><span data-i18n="phone.form.floor">Your floor</span>
-          <input id="pf-floor" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="3">
-          <small data-i18n="phone.form.floor_hint"></small></label>
-
-        <div class="field">
-          <label class="check"><input type="checkbox" id="pf-layout"> <span data-i18n="phone.form.layout">I know the building's floors and the elevator's route</span></label>
-          <small data-i18n="phone.form.layout_hint"></small>
-          <small id="pf-twice" data-i18n="phone.form.twice_hint"></small></div>
-        <div class="pf-sub" id="pf-layout-box" hidden>
-          <label class="field"><span data-i18n="phone.form.floors">Floors, bottom to top</span>
-            <input id="pf-floors" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="0-8">
-            <small data-i18n="phone.form.floors_hint"></small></label>
-          <label class="field"><span data-i18n="phone.form.route">Where the elevator stops</span>
-            <select id="pf-route-kind">
-              <option value="updown" data-i18n="phone.form.route_updown">At every floor, up and then down</option>
-              <option value="custom" data-i18n="phone.form.route_custom">In another order…</option>
-            </select></label>
-          <label class="field" id="pf-route-field" hidden><span data-i18n="phone.form.route_list">The stops of one full round, in order</span>
-            <input id="pf-route" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="0, 2, 4, 6, 8, 7, 5, 3, 1">
-            <small data-i18n="phone.form.route_hint"></small></label>
-          <label class="field"><span data-i18n="phone.form.dwell">Seconds it stays at a floor</span>
-            <input id="pf-dwell" type="number" inputmode="decimal" min="2" max="300" step="any" placeholder="10"></label>
-        </div>
-
-        <label class="field"><span data-i18n="phone.form.place">City</span>
-          <select id="pf-place"></select>
-          <small data-i18n="phone.form.place_hint"></small></label>
-        <div class="pf-sub" id="pf-other-box" hidden>
-          <label class="field"><span data-i18n="phone.form.latitude">Latitude</span>
-            <input id="pf-lat" type="number" inputmode="decimal" step="any" dir="ltr" placeholder="31.778"></label>
-          <label class="field"><span data-i18n="phone.form.longitude">Longitude</span>
-            <input id="pf-lon" type="number" inputmode="decimal" step="any" dir="ltr" placeholder="35.235">
-            <small data-i18n="phone.form.coords_hint"></small></label>
-          <label class="check"><input type="checkbox" id="pf-israel" checked> <span data-i18n="phone.form.israel">In Israel (one day of Yom Tov)</span></label>
-        </div>
-        <label class="field" id="pf-candle-field" hidden><span data-i18n="phone.form.candle">Candle lighting, minutes before sunset</span>
-          <input id="pf-candle" type="number" inputmode="numeric" min="0" max="120" step="1" placeholder="18">
-          <small data-i18n="phone.form.candle_hint"></small></label>
-
-        <label class="field"><span data-i18n="phone.form.name">Name at the top of the screen (optional)</span>
-          <input id="pf-name" autocomplete="off"></label>
-
-        <small class="private-note" id="pf-mic-note" data-i18n="phone.form.mic_note"></small>
-        <div class="row"><button type="button" class="primary" id="pf-save" data-i18n="phone.save">Save and restart</button></div>
+      <div class="row wrap">
+        <button type="button" id="phone-wizard" data-i18n="phone.wizard">Floors and route…</button>
+        <button type="button" id="phone-place" data-i18n="phone.place">City and name…</button>
       </div>
       <details class="advanced" id="phone-cfg-box">
         <summary data-i18n="phone.edit">Edit as text</summary>
@@ -331,15 +314,153 @@
   </form>
 </dialog>
 
-<!-- Phone mode, once after the first setup -->
+<!-- Phone mode, from "I have a settings file": the first setup from a file -->
+<dialog id="phone-import">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head">
+      <h2 data-i18n="phone.import_title">Start from a settings file</h2>
+      <button value="close" class="icon-btn dlg-x" data-i18n-title="settings.close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p data-i18n="phone.import_text"></p>
+    <small id="phone-import-loading" data-i18n="phone.files_loading"></small>
+    <div class="message" id="phone-import-msg" role="status" hidden></div>
+    <div class="actions">
+      <button type="button" id="phone-import-skip" data-i18n="phone.import_skip">Start without a file</button>
+      <button type="button" class="primary" id="phone-import-pick" data-i18n="phone.import_pick">Choose a file…</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Phone mode, once the phone listens for the first time (never during Shabbat) -->
+<dialog id="phone-welcome" class="welcome-dlg">
+  <form method="dialog" class="settings-form">
+    <div class="welcome-ok" aria-hidden="true">✓</div>
+    <h2 data-i18n="welcome.title">This phone is listening</h2>
+    <p data-i18n="welcome.text"></p>
+    <p class="muted" data-i18n="welcome.more"></p>
+    <div class="actions">
+      <button type="button" id="welcome-skip" data-i18n="welcome.skip">Skip for now</button>
+      <button type="button" class="primary" id="welcome-go" data-i18n="welcome.go" autofocus>Finish setup</button>
+    </div>
+    <small class="muted" data-i18n="welcome.later"></small>
+  </form>
+</dialog>
+
+<!-- Phone mode, the last step of the first setup -->
 <dialog id="phone-install">
   <form method="dialog" class="settings-form">
     <div class="dlg-head"><h2 data-i18n="phone.install_title">Add to the home screen?</h2></div>
     <p data-i18n="phone.install_why"></p>
     <p class="muted" id="phone-install-manual2" data-i18n="phone.install_manual" hidden></p>
     <div class="actions">
-      <button value="close" data-i18n="connect.later">Not now</button>
+      <button value="close" data-i18n="welcome.done">Done</button>
       <button type="button" class="primary" id="phone-install-yes" data-i18n="phone.install">Add to home screen</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Phone mode: the building, one question at a time -->
+<dialog id="wizard" class="wizard-dlg">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head">
+      <h2 data-i18n="wiz.title">Your building</h2>
+      <button value="close" class="icon-btn dlg-x" data-i18n-title="settings.close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <ol class="wiz-dots" id="wiz-dots" aria-hidden="true"><li></li><li></li><li></li><li></li></ol>
+
+    <section class="wiz-step" data-step="floors">
+      <h3 data-i18n="wiz.floors_title">Which floors does the building have?</h3>
+      <p class="muted" data-i18n="wiz.floors_text"></p>
+      <div class="steppers">
+        <div class="stepper" id="wiz-lo"><span data-i18n="wiz.lowest">Lowest floor</span></div>
+        <div class="stepper" id="wiz-hi"><span data-i18n="wiz.highest">Highest floor</span></div>
+      </div>
+      <div class="wiz-chips preview" id="wiz-floors-preview" dir="ltr"></div>
+      <details class="advanced" id="wiz-names">
+        <summary data-i18n="wiz.names">The floors have names (like G or P1)</summary>
+        <div class="adv-body">
+          <label class="field"><span data-i18n="phone.form.floors">Floors, bottom to top</span>
+            <input id="wiz-floors-text" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="P1, G, 1-8">
+            <small data-i18n="phone.form.floors_hint"></small></label>
+        </div>
+      </details>
+    </section>
+
+    <section class="wiz-step" data-step="mine" hidden>
+      <h3 data-i18n="wiz.mine_title">Which floor is this phone on?</h3>
+      <p class="muted" data-i18n="wiz.mine_text"></p>
+      <div class="wiz-chips pick" id="wiz-mine" role="radiogroup" dir="ltr"></div>
+    </section>
+
+    <section class="wiz-step" data-step="route" hidden>
+      <h3 data-i18n="wiz.route_title">Where does the Shabbat elevator stop?</h3>
+      <div class="route-options" id="wiz-routes" role="radiogroup"></div>
+      <div class="wiz-custom" id="wiz-custom" hidden>
+        <p class="muted" data-i18n="wiz.custom_text"></p>
+        <div class="wiz-chips pick" id="wiz-custom-floors" dir="ltr"></div>
+        <div class="row wrap">
+          <button type="button" id="wiz-undo" data-i18n="wiz.undo">Undo</button>
+          <button type="button" id="wiz-clear" data-i18n="wiz.clear">Start again</button>
+        </div>
+      </div>
+      <div class="wiz-preview">
+        <span class="small-title" data-i18n="wiz.one_round">One round</span>
+        <div class="route-strip" id="wiz-route-strip"></div>
+      </div>
+      <p class="message warn" id="wiz-route-msg" hidden></p>
+    </section>
+
+    <section class="wiz-step" data-step="stops" hidden>
+      <h3 data-i18n="wiz.stops_title">How long does it stop?</h3>
+      <div class="stepper" id="wiz-dwell"><span data-i18n="wiz.dwell">At most floors (seconds)</span></div>
+      <p class="muted" data-i18n="wiz.long_text"></p>
+      <div class="wiz-chips pick" id="wiz-long-floors" dir="ltr"></div>
+      <div class="wiz-long-list" id="wiz-long-list"></div>
+      <small data-i18n="wiz.stops_hint"></small>
+    </section>
+
+    <div class="message" id="wiz-msg" role="status" hidden></div>
+    <div class="actions wiz-nav">
+      <button type="button" id="wiz-back" data-i18n="wiz.back">Back</button>
+      <button type="button" class="primary" id="wiz-next" data-i18n="wiz.next">Next</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Phone mode: the city (Shabbat times) and the name at the top -->
+<dialog id="place">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head">
+      <h2 id="place-title" data-i18n="place.title">City and name</h2>
+      <button value="close" class="icon-btn dlg-x" data-i18n-title="settings.close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <label class="field"><span data-i18n="phone.form.place">City</span>
+      <select id="pf-place"></select>
+      <small data-i18n="phone.form.place_hint"></small></label>
+    <div class="pf-sub" id="pf-other-box" hidden>
+      <label class="field"><span data-i18n="phone.form.latitude">Latitude</span>
+        <input id="pf-lat" type="number" inputmode="decimal" step="any" dir="ltr" placeholder="31.778"></label>
+      <label class="field"><span data-i18n="phone.form.longitude">Longitude</span>
+        <input id="pf-lon" type="number" inputmode="decimal" step="any" dir="ltr" placeholder="35.235">
+        <small data-i18n="phone.form.coords_hint"></small></label>
+      <label class="check"><input type="checkbox" id="pf-israel" checked> <span data-i18n="phone.form.israel">In Israel (one day of Yom Tov)</span></label>
+    </div>
+    <label class="field" id="pf-candle-field" hidden><span data-i18n="phone.form.candle">Candle lighting, minutes before sunset</span>
+      <input id="pf-candle" type="number" inputmode="numeric" min="0" max="120" step="1">
+      <small data-i18n="phone.form.candle_hint"></small></label>
+    <label class="field"><span data-i18n="phone.form.name">Name at the top of the screen (optional)</span>
+      <input id="pf-name" autocomplete="off"></label>
+    <small id="pf-loading" data-i18n="phone.form.loading" hidden>Loading…</small>
+    <div class="message" id="place-msg" role="status" hidden></div>
+    <div class="actions">
+      <button value="close" id="place-cancel" data-i18n="wiz.cancel">Cancel</button>
+      <button type="button" class="primary" id="pf-save" data-i18n="wiz.save">Save</button>
     </div>
   </form>
 </dialog>
