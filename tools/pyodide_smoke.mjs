@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { smokeProblems } from "./smoke_check.mjs";
 
 const require = createRequire(import.meta.url);
 const { loadPyodide } = require("pyodide");
@@ -30,15 +31,6 @@ py.runPython("import sys; sys.path.insert(0, '/lib/tracker')");
 console.error(`pyodide ready in ${Math.round(performance.now() - t0)} ms`);
 const out = JSON.parse(py.runPython("import json, phone_smoke; json.dumps(phone_smoke.run())"));
 console.log(JSON.stringify(out));
-let ok = !!out.learned && out.valid && out.syncs.length >= 3
-  && out.export.includes("learned-config.yaml") && out.export.includes("learned.json")
-  && out.feature_segments >= 9 && out.restored.startsWith("backup restored");
-if (cpythonPath) {
-  const ref = JSON.parse(readFileSync(cpythonPath, "utf8"));
-  const same = JSON.stringify(ref.learned) === JSON.stringify(out.learned)
-    && ref.syncs.length === out.syncs.length
-    && ref.syncs.every((s, i) => Math.abs(s - out.syncs[i]) < 0.05);
-  console.error(same ? "same result as CPython" : "DIFFERENT from CPython: " + JSON.stringify(ref));
-  ok = ok && same;
-}
-process.exit(ok ? 0 : 1);
+const problems = smokeProblems(out, cpythonPath ? JSON.parse(readFileSync(cpythonPath, "utf8")) : null);
+console.error(problems.length ? "PROBLEMS: " + problems.join("; ") : cpythonPath ? "ok, same result as CPython" : "ok");
+process.exit(problems.length ? 1 : 0);

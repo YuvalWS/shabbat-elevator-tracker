@@ -1,12 +1,76 @@
 # Shabbat Elevator Tracker
 
+**[בעברית](README.he.md)**
+
 Know when the Shabbat elevator will reach your floor.
 
-A Shabbat elevator runs a fixed, repeating route. This service listens to a microphone
-near one floor (for example a doorbell camera's audio through Frigate/go2rtc), detects
-the sound of the elevator stopping there, syncs a timing model of the route to it, and
-predicts the next arrival at every floor. It also knows when Shabbat and Yom Tov start
-and end (computed offline). You get the prediction through:
+A Shabbat elevator runs the same round again and again. A microphone near one floor hears
+it stop there; from that the tracker knows where it is in its round and counts down to the
+next arrival at every floor. It also knows when Shabbat and Yom Tov start and end.
+
+## Get started: which setup is yours?
+
+| | **On my phone, just for me** | **For the whole building** |
+|---|---|---|
+| Who sees the times | the phone that listens | every neighbour, on their own phone, a wall screen, Home Assistant |
+| What you need | an Android phone with Chrome, and a charger | a computer that is always on (a Raspberry Pi, a NAS, Proxmox, or a VPS in the cloud) and a microphone near one floor (a doorbell camera's audio, or a microphone wired to the computer) |
+| Installing | nothing: open a link | Docker or a Proxmox container |
+
+### On my phone, just for me
+
+1. On an Android phone, open **<https://yuvalws.github.io/shabbat-elevator-tracker/>** in Chrome
+   and choose **Set up this phone**.
+2. Fill in **your floor**, and your **city** if you want candle-lighting and havdalah times. That
+   is all; tap **Save and restart**, and allow the microphone when Chrome asks.
+3. Accept **Add to home screen** when the page offers it: the app then opens full screen, straight
+   into the tracker.
+4. Before Shabbat, put the phone near your front door, **plugged in**, with the app open and the
+   screen on. It learns the elevator's sound by itself during the first hour the elevator runs (the
+   header shows "Learning 12/60 min"), then counts down to the moment the elevator leaves your
+   floor. On the next Shabbat it already knows.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/phone-setup-1-choose-en.png" alt="The first visit asks where the times come from; choose Set up this phone" width="190"><br>1. Set up this phone</td>
+    <td align="center"><img src="docs/screenshots/phone-setup-2-form-en.png" alt="The setup form: your floor, the city and the candle-lighting minutes" width="190"><br>2. Your floor and city</td>
+    <td align="center"><img src="docs/screenshots/phone-setup-3-install-en.png" alt="The page offers to add the app to the home screen" width="190"><br>3. Add to home screen</td>
+    <td align="center"><img src="docs/screenshots/phone-setup-4-countdown-en.png" alt="The countdown to when the elevator leaves your floor, with the Shabbat times" width="190"><br>4. The countdown</td>
+  </tr>
+</table>
+
+Everything else is optional:
+
+- **The building's floors and the elevator's route** (tick *I know the building's floors and the
+  elevator's route*). Without them you see when the elevator leaves your floor (a few seconds
+  early, so you are there in time), but not where it is now or when it reaches other floors. If
+  the elevator stops at your floor twice in each round (up and again down), you see only one of
+  the two; enter the route to see both.
+- **The city.** Without it no candle-lighting or havdalah times are shown, and the phone expects
+  the elevator from half an hour before Shabbat starts in Tel Aviv until half an hour after it ends.
+
+You don't need to know anything about the elevator's sound or timing. The phone keeps no audio and
+sends nothing anywhere. More in [The phone in detail](#the-phone-in-detail).
+
+### For the whole building
+
+One computer listens for everyone; the neighbours just open a link.
+
+1. **A microphone near one floor.** A doorbell camera's audio (through Frigate or go2rtc), or a
+   microphone wired to the computer if the computer is in the building.
+2. **The tracker on a computer that is always on:** [Docker](#quick-start-docker), or a
+   [Proxmox container](docs/proxmox.md). A VPS in the cloud works too, if it can reach the
+   microphone's stream over the internet.
+3. **Tune it to your building:** record one night, let it find the elevator's sound, and
+   check it ([Setting up a new building](#setting-up-a-new-building)).
+4. **Share it with the neighbours** through a Cloudflare Tunnel
+   ([guide](docs/proxmox.md#6-access-from-outside-cloudflare-tunnel), [settings](#public-exposure)).
+   Each neighbour opens the link, picks a floor, and can add it to the home screen.
+5. Optional: a [wall screen](#keeping-the-screen-on) in the lobby, and
+   [Home Assistant](#home-assistant).
+
+## What you get
+
+The prediction comes through:
 
 - a thin web client: phone to wall screen, light/dark, English/Hebrew/French, keeps the
   screen on, countdown and arrival time, elevator shaft illustration on large screens;
@@ -102,19 +166,20 @@ from environment variables, never from the config file, and never logged:
 Recordings are private: keep them out of version control (this repository refuses to
 push audio files; enable the hook with `git config core.hooksPath tools/git-hooks`).
 
-## A phone as the whole tracker (no server)
+## The phone in detail
 
 A spare Android phone with Chrome can be the tracker by itself: it listens with its own
 microphone, runs the same Python code in the browser (Pyodide, WebAssembly) and shows the
 prediction on its own screen. Nothing is sent anywhere, and after the first load it works
 without the internet.
 
-1. Open the generic site (below) on the phone, or `https://<your server>/?phone=1` (any copy of
+1. Open the generic site, <https://yuvalws.github.io/shabbat-elevator-tracker/>, on the phone, or `https://<your server>/?phone=1` (any copy of
    this server works: it only serves the code), and choose **Set up this phone**. HTTPS is needed
    for the microphone.
-2. Enter the building: floors, route, the floor the phone is on, and the calendar location; or
-   **Import** a config or a backup. A config is checked before it is saved: a mistake is listed
-   and nothing changes. The elevator's sound is **not** assumed: the phone learns the cycle, the
+2. Fill in the form: the floor the phone is on, and optionally the building's floors and the
+   elevator's route, and the city; or **Import** a config or a backup. *Edit as text* shows the
+   whole config (YAML) with every key the tracker reads. A config is checked before it is saved:
+   a mistake is shown and nothing changes. The elevator's sound is **not** assumed: the phone learns the cycle, the
    buzz's frequency band and its level from the first hour it hears the elevator run, and shows
    "learning" until then. (To skip that, give `detector.band_hz` from `calibrate`.)
 3. Right after the first setup the page offers **Add to home screen**: an installed page opens
@@ -172,8 +237,21 @@ looks for the buzz among sounds 25 dB over the background and, if that finds too
 then 15 dB. In tests a buzz 11 dB over the background in its own band is still learned. The
 learning report says where it was found.
 
+**Moved after learning.** What was learned stays: the next Shabbat the phone only needs a buzz
+or two to know where the elevator is. If the phone is then put somewhere the buzz is much
+quieter, it may not hear it at all. Inside the elevator window, after an hour with nothing heard,
+the phone analyses that hour again and takes the new loudness and band, but only if it finds the
+same cycle it learned (so it is the same elevator, not a new noise). After the Shabbat it first
+learns in, and after such a change, the phone offers once to save a backup of what it learned.
+
+**Only your floor.** With no floors and route, the phone counts down to the moment the elevator
+leaves its floor: the buzz it hears comes about a second before the doors close, and the countdown
+ends `phone.leave_buffer_seconds` (5) earlier, so you are at the door in time. **No city:** the
+Shabbat window comes from Tel Aviv's times, widened by half an hour on both sides to cover the rest
+of the country, and no exact time is shown.
+
 Other phone-only settings (`phone:` in the config): `learn_min_minutes` (60),
-`learn_every_minutes` (30) and `min_cycle_seconds` (90).
+`learn_every_minutes` (30), `min_cycle_seconds` (90) and `leave_buffer_seconds` (5).
 
 **Limit:** if the elevator stops at the phone's floor twice per round (up and down), the
 tracker follows one of the two sounds and may lock on the other; place the phone where only
@@ -191,7 +269,7 @@ out (say during Shabbat) it only shows "server unreachable".
   always at the same version. Its residents use that address.
 - **The generic site** (GitHub Pages, built by `.github/workflows/pages.yml`) is the same page
   with no default server, for a building whose phone is the listener, or for choosing any server:
-  `https://<pages address>/?api=https://<your server>` opens it on that server and remembers it.
+  `https://yuvalws.github.io/shabbat-elevator-tracker/?api=https://<your server>` opens it on that server and remembers it.
   It is deployed only from a version tag (`git tag v0.2.0 && git push --tags`) or by hand, and
   never from Friday 12:00 to Saturday night (Israel time; `tools/shabbat_guard.py`), because a
   phone that restarts during Shabbat loads the site's files again. To enable it: repository
@@ -249,6 +327,7 @@ holds no addresses, names, paths or versions. It stays off (404) until `SET_ADMI
 pip install -e ".[dev]"
 pytest                                   # unit, synthetic audio, server, ingest
 node --test tests/web/model.test.mjs     # web model vs Python fixture
+node tools/browser_smoke.mjs             # phone page in desktop Chrome (headless, fake mic)
 sh tools/run-ha-tests.sh                 # Home Assistant tests (Docker)
 ```
 

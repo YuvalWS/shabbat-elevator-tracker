@@ -53,7 +53,7 @@ HEBREW = re.compile("[" + chr(0x0590) + "-" + chr(0x05FF) + "]")
 
 
 def test_no_hebrew_outside_strings_files(root):
-    allowed = {f"{I18N}/he.json"}
+    allowed = {f"{I18N}/he.json", "README.he.md"}
     bad = []
     # files git would commit (tracked or new, not ignored): local configs may hold Hebrew names
     try:
@@ -71,7 +71,10 @@ def test_no_hebrew_outside_strings_files(root):
             continue
         if p.suffix not in (".py", ".js", ".mjs", ".json", ".md", ".yaml", ".yml", ".html", ".css", ".sh", ".toml"):
             continue
-        if HEBREW.search(p.read_text(encoding="utf-8", errors="ignore")):
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        if rel == "README.md":  # its link to the Hebrew README is named in Hebrew
+            text = "\n".join(line for line in text.splitlines() if "(README.he.md)" not in line)
+        if HEBREW.search(text):
             bad.append(rel)
     assert not bad, bad
 

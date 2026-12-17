@@ -287,7 +287,7 @@ def validate(cfg: Config) -> None:
     if isinstance(name, dict):
         if not name or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in name.items()):
             errs.append("building.name must be a string or a {language: name} mapping")
-    elif not isinstance(name, str) or not name:
+    elif not isinstance(name, str):  # "" = no name: the page shows its own title
         errs.append("building.name must be a string or a {language: name} mapping")
 
     floors = [_norm_floor(f) for f in (b.get("floors") or [])]

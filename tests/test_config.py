@@ -71,7 +71,8 @@ def test_building_name_per_language():
     with pytest.raises(ConfigError, match="building.name"):
         config_from_dict({"building": {"name": {"en": 5}}})
     with pytest.raises(ConfigError, match="building.name"):
-        config_from_dict({"building": {"name": ""}})
+        config_from_dict({"building": {"name": 5}})
+    assert config_from_dict({"building": {"name": ""}}).building["name"] == ""  # no name: the page's title
 
 
 def test_env_clock_time_stays_string():

@@ -53,6 +53,7 @@
         <div class="next-at" id="next-at"></div>
         <div class="next-then" id="next-then"></div>
         <div class="message" id="message" hidden></div>
+        <div class="row" id="connect-again" hidden><button type="button" class="primary" id="btn-connect-again" data-i18n="connect.again">Set up a listener or choose a server</button></div>
       </div>
 
       <div class="status" id="status" aria-live="polite">
@@ -65,6 +66,7 @@
       <section class="route" id="route" aria-labelledby="route-title">
         <h2 class="small-title" id="route-title" data-i18n="route.title">Route</h2>
         <div class="route-strip" id="route-strip"></div>
+        <p class="next-note" id="route-note" data-i18n="route.floor_only" hidden></p>
       </section>
 
       <section class="shabbat" id="shabbat">
@@ -134,20 +136,26 @@
       <small data-i18n="phone.settings_hint"></small>
       <span class="row"><button type="button" id="btn-phone-settings" data-i18n="phone.open">Phone settings…</button></span></div>
 
-    <details class="advanced" id="advanced">
-      <summary data-i18n="settings.advanced">Advanced</summary>
+    <details class="advanced" id="server-box">
+      <summary data-i18n="settings.source">Where the times come from</summary>
       <div class="adv-body">
         <div class="field" id="set-phone-off"><span data-i18n="connect.phone_title">This phone listens</span>
           <small data-i18n="connect.phone_text"></small>
+          <small class="private-note" data-i18n="phone.private"></small>
           <span class="row"><button type="button" id="btn-phone-start" data-i18n="phone.use">Use this phone as the listener</button></span></div>
 
         <label class="field"><span data-i18n="settings.server">API server</span>
-          <span class="row"><input id="api-base" type="url" inputmode="url" placeholder="https://…" autocomplete="off">
+          <span class="row"><input id="api-base" type="url" dir="ltr" inputmode="url" placeholder="https://…" autocomplete="off">
           <button type="button" id="btn-test" data-i18n="settings.test">Test</button></span>
           <small data-i18n="settings.server_hint"></small>
           <output id="test-result"></output>
         </label>
+      </div>
+    </details>
 
+    <details class="advanced" id="advanced">
+      <summary data-i18n="settings.advanced">Advanced</summary>
+      <div class="adv-body">
         <div class="field">
           <label class="check"><input type="checkbox" id="set-video"> <span data-i18n="settings.video">Video workaround (experimental)</span></label>
           <small data-i18n="settings.video_hint"></small>
@@ -189,13 +197,14 @@
     <p id="connect-text" data-i18n="connect.text"></p>
     <div class="field"><strong data-i18n="connect.server_title">A tracker server</strong>
       <small data-i18n="connect.server_text"></small>
-      <span class="row"><input id="connect-url" type="url" inputmode="url" placeholder="https://…" autocomplete="off">
+      <span class="row"><input id="connect-url" type="url" dir="ltr" inputmode="url" placeholder="https://…" autocomplete="off">
       <button type="button" id="connect-test" data-i18n="settings.test">Test</button></span>
       <output id="connect-result"></output>
       <span class="row"><button type="button" id="connect-save" data-i18n="connect.use_server">Use this server</button></span>
     </div>
     <div class="field"><strong data-i18n="connect.phone_title">This phone listens</strong>
       <small data-i18n="connect.phone_text"></small>
+      <small class="private-note" data-i18n="phone.private"></small>
       <span class="row"><button type="button" id="connect-phone" data-i18n="connect.use_phone">Set up this phone</button></span>
     </div>
     <div class="actions"><button value="close" data-i18n="connect.later">Not now</button></div>
@@ -237,8 +246,55 @@
     <section class="phone-sec" id="phone-sec-building">
       <h3 class="small-title" data-i18n="phone.sec.building">Building</h3>
       <p id="phone-building-text"></p>
+      <div class="phone-form" id="phone-form">
+        <small id="pf-loading" data-i18n="phone.form.loading" hidden>Loading…</small>
+        <label class="field"><span data-i18n="phone.form.floor">Your floor</span>
+          <input id="pf-floor" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="3">
+          <small data-i18n="phone.form.floor_hint"></small></label>
+
+        <div class="field">
+          <label class="check"><input type="checkbox" id="pf-layout"> <span data-i18n="phone.form.layout">I know the building's floors and the elevator's route</span></label>
+          <small data-i18n="phone.form.layout_hint"></small>
+          <small id="pf-twice" data-i18n="phone.form.twice_hint"></small></div>
+        <div class="pf-sub" id="pf-layout-box" hidden>
+          <label class="field"><span data-i18n="phone.form.floors">Floors, bottom to top</span>
+            <input id="pf-floors" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="0-8">
+            <small data-i18n="phone.form.floors_hint"></small></label>
+          <label class="field"><span data-i18n="phone.form.route">Where the elevator stops</span>
+            <select id="pf-route-kind">
+              <option value="updown" data-i18n="phone.form.route_updown">At every floor, up and then down</option>
+              <option value="custom" data-i18n="phone.form.route_custom">In another order…</option>
+            </select></label>
+          <label class="field" id="pf-route-field" hidden><span data-i18n="phone.form.route_list">The stops of one full round, in order</span>
+            <input id="pf-route" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="0, 2, 4, 6, 8, 7, 5, 3, 1">
+            <small data-i18n="phone.form.route_hint"></small></label>
+          <label class="field"><span data-i18n="phone.form.dwell">Seconds it stays at a floor</span>
+            <input id="pf-dwell" type="number" inputmode="decimal" min="2" max="300" step="any" placeholder="10"></label>
+        </div>
+
+        <label class="field"><span data-i18n="phone.form.place">City</span>
+          <select id="pf-place"></select>
+          <small data-i18n="phone.form.place_hint"></small></label>
+        <div class="pf-sub" id="pf-other-box" hidden>
+          <label class="field"><span data-i18n="phone.form.latitude">Latitude</span>
+            <input id="pf-lat" type="number" inputmode="decimal" step="any" dir="ltr" placeholder="31.778"></label>
+          <label class="field"><span data-i18n="phone.form.longitude">Longitude</span>
+            <input id="pf-lon" type="number" inputmode="decimal" step="any" dir="ltr" placeholder="35.235">
+            <small data-i18n="phone.form.coords_hint"></small></label>
+          <label class="check"><input type="checkbox" id="pf-israel" checked> <span data-i18n="phone.form.israel">In Israel (one day of Yom Tov)</span></label>
+        </div>
+        <label class="field" id="pf-candle-field" hidden><span data-i18n="phone.form.candle">Candle lighting, minutes before sunset</span>
+          <input id="pf-candle" type="number" inputmode="numeric" min="0" max="120" step="1" placeholder="18">
+          <small data-i18n="phone.form.candle_hint"></small></label>
+
+        <label class="field"><span data-i18n="phone.form.name">Name at the top of the screen (optional)</span>
+          <input id="pf-name" autocomplete="off"></label>
+
+        <small class="private-note" id="pf-mic-note" data-i18n="phone.form.mic_note"></small>
+        <div class="row"><button type="button" class="primary" id="pf-save" data-i18n="phone.save">Save and restart</button></div>
+      </div>
       <details class="advanced" id="phone-cfg-box">
-        <summary data-i18n="phone.edit">Edit the building config</summary>
+        <summary data-i18n="phone.edit">Edit as text</summary>
         <div class="adv-body">
           <small data-i18n="phone.edit_hint"></small>
           <textarea id="phone-cfg" dir="ltr" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
@@ -284,6 +340,17 @@
     <div class="actions">
       <button value="close" data-i18n="connect.later">Not now</button>
       <button type="button" class="primary" id="phone-install-yes" data-i18n="phone.install">Add to home screen</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="phone-backup">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head"><h2 data-i18n="phone.backup_title">Save what the phone learned?</h2></div>
+    <p data-i18n="phone.backup_why"></p>
+    <div class="actions">
+      <button value="close" data-i18n="connect.later">Not now</button>
+      <button type="button" class="primary" id="phone-backup-yes" data-i18n="phone.backup_save">Save a backup</button>
     </div>
   </form>
 </dialog>

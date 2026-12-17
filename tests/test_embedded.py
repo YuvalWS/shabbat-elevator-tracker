@@ -12,7 +12,16 @@ from shabbat_elevator_tracker import synth
 from shabbat_elevator_tracker.cli import main as cli_main
 from shabbat_elevator_tracker.clock import ManualClock
 from shabbat_elevator_tracker.config import config_from_dict
-from shabbat_elevator_tracker.embedded import Phone, accept, check_config, import_file, knows_sound
+from shabbat_elevator_tracker.embedded import (
+    Phone,
+    accept,
+    check_config,
+    config_form,
+    form_config,
+    import_file,
+    knows_sound,
+    parse_floors,
+)
 
 T0 = 1_800_000_000.0
 SR = 8000
@@ -48,14 +57,14 @@ def synth_building(duration, seed=5, extra=None, anchor_db=35.0):
     return pl
 
 
-def run(phone, clock, pl, seed=5, start=0.0, until=None):
+def run(phone, clock, pl, seed=5, start=0.0, until=None, base=T0):
     for t, x in synth.render(pl, seed=seed):
         if t < start:
             continue
         if until is not None and t >= until:
             break
-        clock.set(T0 + t + 1)
-        phone.push(x.tobytes(), T0 + t, False)
+        clock.set(base + t + 1)
+        phone.push(x.tobytes(), base + t, False)
         phone.tick()
 
 
@@ -357,3 +366,130 @@ def test_a_quiet_buzz_is_learned(tmp_path):
     truth = np.array(pl.anchors) + T0
     heard = anchors_heard(phone)
     assert len(heard) >= 2 and max(np.min(np.abs(truth - a)) for a in heard) < 1.5
+
+
+WITH_CALENDAR = BUILDING.replace("enabled: false", "enabled: true")  # no place: Tel Aviv, +-30 min
+
+
+def learned_loud(tmp_path, cycle):
+    """What the phone learned next to the door: the buzz 30 dB over the background."""
+    (tmp_path / "learned.json").write_text(json.dumps({"at": T0 - 86400, "config": {
+        "elevator": {"cycle_seconds": cycle},
+        "detector": {"band_hz": [2600, 3400], "threshold_db": 30, "release_db": 20}}}))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("same_cycle", [True, False])
+def test_a_moved_phone_learns_again_after_a_silent_hour(tmp_path, same_cycle):
+    """Moved after learning: the buzz is now 16 dB over the background, under the learned level.
+    After an hour of the Shabbat window with nothing heard the phone learns again, and takes the
+    new level only when the cycle is the one it learned (the same elevator)."""
+    pl = synth_building(1.5 * 3600, anchor_db=16.0)
+    learned_loud(tmp_path, round(pl.cycle, 1) if same_cycle else 300.0)
+    clock = ManualClock(T0)
+    phone = Phone(WITH_CALENDAR, str(tmp_path), SR, clock)
+    assert not phone.learning
+    start = phone.svc.calendar.next_span(T0).window_start + 60
+    run(phone, clock, pl, base=start, until=3500)
+    assert phone.watching and phone.last_recheck is None
+    run(phone, clock, pl, base=start, start=3500)
+    rechecks = [e for e in phone.store.all_events(30, clock.now()) if e.get("recheck")]
+    assert rechecks and rechecks[0]["accepted"] is same_cycle
+    det = json.loads((tmp_path / "learned.json").read_text())["config"]["detector"]
+    if same_cycle:
+        assert det["threshold_db"] < 20 and phone.cfg.detector["threshold_db"] == det["threshold_db"]
+        assert phone.state()["phone"]["learned"]["rechecked_at"]
+        truth = np.array(pl.anchors) + start
+        heard = anchors_heard(phone)
+        assert len(heard) >= 2 and max(np.min(np.abs(truth - a)) for a in heard) < 1.5
+    else:
+        assert det["threshold_db"] == 30 and phone.cfg.detector["threshold_db"] == 30
+        assert "not the learned 300" in rechecks[0]["why"]
+
+
+def test_no_recheck_buffer_outside_the_window(tmp_path):
+    """On a weekday the learned phone keeps no audio features for a re-check."""
+    pl = synth_building(300)
+    learned_loud(tmp_path, 240.0)
+    clock = ManualClock(T0)
+    phone = Phone(WITH_CALENDAR, str(tmp_path), SR, clock)
+    run(phone, clock, pl)  # Friday morning: before the window
+    assert not phone.watching and phone.buffer.frames == 0
+
+
+FLOOR_ONLY = """
+anchor:
+  floor: "2"
+elevator:
+  cycle_seconds: 240
+detector:
+  band_hz: [2600, 3400]
+"""
+
+
+def test_floor_only_tracks_when_the_elevator_leaves(tmp_path):
+    """No floors or route: the phone times its own floor; the buzz is just before the doors close."""
+    pl = synth_building(1500)
+    clock = ManualClock(T0)
+    phone = Phone(FLOOR_ONLY, str(tmp_path), SR, clock)
+    st = phone.state()
+    assert st["layout"] == {"floors_known": False, "leave_buffer_seconds": 5.0}
+    assert st["building"]["name"] == ""  # not the example building's name
+    stop = st["timeline"]["stops"][0]
+    assert stop["floor"] == "2" and stop["door_close"] - stop["arrive"] == pytest.approx(7.5)  # not stretched
+    run(phone, clock, pl)
+    assert phone.state()["prediction"]["valid"]
+    truth = np.array(pl.anchors) + T0
+    heard = anchors_heard(phone)
+    assert heard
+    # the arrival is put 6.5 s before the buzz (doors close 7.5 s after arriving, the buzz 1 s before)
+    assert max(np.min(np.abs(truth - 6.5 - a)) for a in heard) < 1.5
+
+
+def test_no_place_uses_a_wide_window_and_shows_no_times(tmp_path):
+    phone = Phone("anchor: {floor: '3'}\n", str(tmp_path), SR, ManualClock(T0))
+    c = phone.cfg.calendar
+    assert (c["latitude"], c["longitude"]) == (32.0853, 34.7818)  # Tel Aviv
+    assert c["elevator_window"] == {"before_start_minutes": 30, "after_end_minutes": 30}
+    assert phone.state()["calendar"]["location_set"] is False
+    placed = Phone("calendar: {latitude: 31.778, longitude: 35.235}\n", str(tmp_path / "b"), SR, ManualClock(T0))
+    assert placed.state()["calendar"]["location_set"] is True
+    assert placed.cfg.calendar["elevator_window"]["before_start_minutes"] == 10  # the usual default
+
+
+def test_parse_floors():
+    assert parse_floors("0-3") == ["0", "1", "2", "3"]
+    assert parse_floors("-1-1, G") == ["-1", "0", "1", "G"]
+    assert parse_floors("3 2 1") == ["3", "2", "1"]
+
+
+def test_the_form_writes_the_config_and_reads_it_back():
+    text = form_config("", {"floor": "3"})
+    assert yaml.safe_load(text) == {"anchor": {"floor": "3"}}
+    check_config(text)
+    f = {"floor": "3", "layout": True, "floors": "0-6", "route_kind": "updown", "dwell": "12",
+         "place": "jerusalem", "latitude": 31.778, "longitude": 35.235, "elevation_m": 754, "candle": "40"}
+    full = yaml.safe_load(form_config(text + "phone: {learn_min_minutes: 45}\n", f))
+    assert full["elevator"]["route"] == ["0", "1", "2", "3", "4", "5", "6", "5", "4", "3", "2", "1"]
+    assert full["anchor"] == {"floor": "3", "route_index": 3}  # it stops at 3 twice: the first visit
+    assert full["calendar"]["candle_lighting_minutes"] == 40 and full["calendar"]["place"] == "jerusalem"
+    assert full["phone"] == {"learn_min_minutes": 45}  # what the form does not show is kept
+    back = config_form(yaml.safe_dump(full))
+    assert back["layout"] and back["floors"] == "0-6" and back["route_kind"] == "updown"
+    assert back["place"] == "jerusalem" and back["candle"] == 40 and back["dwell"] == 12
+    # clearing the layout and the place goes back to the floor only
+    plain = yaml.safe_load(form_config(yaml.safe_dump(full), {"floor": "3"}))
+    assert "building" not in plain and "route" not in plain.get("elevator", {})
+    assert "latitude" not in plain.get("calendar", {})
+
+
+@pytest.mark.parametrize("form, why", [
+    ({"layout": True, "floors": "0-6"}, "floor_needed"),
+    ({"layout": True, "floors": "0-6", "floor": "9"}, "floor_not_in"),
+    ({"layout": True, "floors": "0-6", "floor": "3", "route_kind": "custom", "route": "0, 2, 4, 6"}, "floor_not_on_route"),
+    ({"dwell": "x"}, "not_number"),
+    ({"place": "other", "latitude": "32"}, "coords"),
+])
+def test_the_form_refuses_what_cannot_run(form, why):
+    with pytest.raises(ValueError, match=why):
+        form_config("", form)

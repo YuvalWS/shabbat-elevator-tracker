@@ -13,6 +13,10 @@ let phone = null;
 let embedded = null;
 let sampleRateNow = 16000;
 let imported = false;
+// Python's tracker module is importable (the setup form waits for it, also before any config)
+let pythonReady;
+const pythonLoaded = new Promise((resolve, reject) => { pythonReady = { resolve, reject }; });
+pythonLoaded.catch(() => { /* reported by the status message */ });
 
 // a Python exception without its traceback: the message from the last "SomeError: " line on
 // (a config error lists every problem on the lines after it)
@@ -60,6 +64,7 @@ sys.path.insert(0, "/lib/tracker")
 logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
 `);
   embedded = py.pyimport("shabbat_elevator_tracker.embedded");
+  pythonReady.resolve();
   sampleRateNow = sampleRate;
   if (config == null) { // no building yet: Python is ready for an import, nothing listens
     status("ready", "no config");
@@ -106,8 +111,35 @@ self.onmessage = async (ev) => {
   try {
     switch (m.type) {
       case "boot":
-        await boot(m);
+        try {
+          await boot(m);
+        } catch (e) {
+          pythonReady.reject(e);
+          throw e;
+        }
         break;
+      case "config_form": {
+        // the setup form's fields from a config
+        try {
+          await pythonLoaded;
+          const r = embedded.config_form(m.text);
+          post({ type: "form", id: m.id, ok: true, form: r.toJs({ dict_converter: Object.fromEntries }) });
+          r.destroy();
+        } catch (e) {
+          post({ type: "form", id: m.id, ok: false, error: pyError(e) });
+        }
+        break;
+      }
+      case "form_config": {
+        // the config with the form's fields written in, checked
+        try {
+          await pythonLoaded;
+          post({ type: "form", id: m.id, ok: true, text: embedded.form_config(m.text || "", JSON.stringify(m.form)) });
+        } catch (e) {
+          post({ type: "form", id: m.id, ok: false, error: pyError(e) });
+        }
+        break;
+      }
       case "audio":
         if (phone) phone.push(m.pcm, m.tFirst, m.newSession);
         break;

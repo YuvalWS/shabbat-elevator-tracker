@@ -240,6 +240,13 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .message.ok { color: var(--ok); }
 .phone-sec { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
 .phone-sec p { margin: 0; }
+.phone-sec { scroll-margin-top: 76px; } /* below the dialog's own header when scrolled to */
+.phone-form { display: flex; flex-direction: column; gap: 14px; }
+.phone-form.busy { opacity: 0.5; pointer-events: none; }
+.pf-sub { display: flex; flex-direction: column; gap: 14px; padding-inline-start: 12px; border-inline-start: 3px solid var(--line); }
+.phone-form .field input[dir="ltr"] { text-align: start; }
+.private-note::before { content: "\1F512\00A0"; } /* a lock */
+.next-note { color: var(--muted); font-size: 0.9em; margin: 0; }
 .phone-sec small { color: var(--muted); }
 .phone-status { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .phone-status dt { color: var(--muted); }

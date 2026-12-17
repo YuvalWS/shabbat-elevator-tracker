@@ -8,30 +8,29 @@
 
 const CONFIG_KEY = "phone.config";
 const OFFER_INSTALL_KEY = "phone.offerInstall"; // set by the first setup: offer "add to home screen" once
+const BACKUP_ASKED_KEY = "phone.backupAsked"; // the learned sound (its time) a backup was offered for
+const BACKUP_SKIP_KEY = "phone.backupSkip"; // an imported file: it is a backup already
 const WORKER_SILENCE_MS = 30000; // the worker posts its state at least every 10 s
 const AUDIO_SILENCE_MS = 20000;
 const UNPLUGGED_WARN_MS = 3 * 60 * 1000; // warn when a listening phone has been off the charger this long
 const DEFAULT_RATE = 16000;
-const TEMPLATE = `# The building this phone listens in. Only the layout and the place are needed:
-# the phone learns the elevator's sound and cycle by itself during the first hour it
-# hears the elevator run (it shows "learning" until then).
+const TEMPLATE = `# The building this phone listens in. Everything is optional: the phone learns the
+# elevator's sound and cycle by itself during the first hour it hears the elevator run.
+anchor:
+  floor: "2"                                  # the floor this phone is on
+# Without floors and route the screen shows only when the elevator leaves this floor.
 building:
-  name: "Building"
   floors: ["0", "1", "2", "3", "4", "5"]      # bottom -> top
 elevator:
   route: ["0", "2", "4", "5", "3", "1"]       # one full round, in the order it stops
-  cycle_seconds: 300                          # a guess; learned from the sound
   dwell_seconds: 10
-  dwell_overrides: {}
-anchor:
-  floor: "2"                                  # the floor this phone is on
+# Without a place no candle-lighting or havdalah times are shown.
 calendar:
-  latitude: 32.08
-  longitude: 34.85
-  elevation_m: 50
-  timezone: "Asia/Jerusalem"
+  latitude: 31.778
+  longitude: 35.235
+  elevation_m: 754
   israel: true
-  candle_lighting_minutes: 18
+  candle_lighting_minutes: 40
 # Phone only. feature_log: spectra also keeps the band levels (100 Hz bands, 10 per second,
 # no audio) of the last feature_log_hours, so \`calibrate --features\` can re-run on a PC.
 phone:
@@ -44,6 +43,18 @@ phone:
 #   band_hz: [600, 2200]
 #   threshold_db: 25
 `;
+
+// Places for the setup form: [id, latitude, longitude, elevation (m), candle lighting (minutes before
+// sunset, the usual local custom)]. Names come from the strings files (city.<id>).
+const CITIES = [
+  ["jerusalem", 31.778, 35.2354, 754, 40], ["tel_aviv", 32.0853, 34.7818, 10, 18], ["haifa", 32.794, 34.9896, 250, 30],
+  ["beer_sheva", 31.2518, 34.7913, 280, 18], ["bnei_brak", 32.0807, 34.8338, 30, 18], ["petah_tikva", 32.0871, 34.8875, 40, 18],
+  ["ramat_gan", 32.0823, 34.8106, 50, 18], ["holon", 32.0158, 34.7874, 30, 18], ["rishon_lezion", 31.973, 34.7925, 40, 18],
+  ["rehovot", 31.8928, 34.8113, 60, 18], ["ashdod", 31.8014, 34.6435, 30, 18], ["netanya", 32.3215, 34.8532, 30, 18],
+  ["herzliya", 32.1624, 34.8447, 30, 18], ["raanana", 32.1848, 34.8713, 50, 18], ["kfar_saba", 32.1782, 34.9076, 50, 18],
+  ["modiin", 31.8969, 35.0104, 250, 18], ["beit_shemesh", 31.747, 34.9881, 300, 18], ["elad", 32.0523, 34.951, 150, 18],
+  ["tiberias", 32.7922, 35.5312, -200, 18], ["eilat", 29.5577, 34.9519, 10, 18],
+];
 
 // The files a user can take out of the phone (to Downloads) and put back. Import of a building config also
 // takes learned-config.yaml (it names the sound, so the phone does not learn again).
@@ -375,6 +386,7 @@ export class LocalApiClient {
     const buf = await file.arrayBuffer();
     const r = await this._call({ type: "import_file", kind, data: new Uint8Array(buf) }, [buf], 120000);
     if (!r.ok) throw new Error(r.error);
+    if (kind !== "config") lsSet(BACKUP_SKIP_KEY, "1");
     if (r.config) this._applyConfig(r.config);
     else location.reload();
     return r.message;
@@ -458,6 +470,18 @@ class PhonePanel {
     $("phone-save").addEventListener("click", () => this._run($("phone-save"), async () => {
       await api.saveConfig($("phone-cfg").value);
     }));
+    $("pf-save").addEventListener("click", () => this._run($("pf-save"), async () => {
+      const r = await api._call({ type: "form_config", text: api.config || "", form: this._readForm() }, null, 90000);
+      if (!r.ok) throw new Error(this._formError(r.error));
+      await api.saveConfig(r.text);
+    }));
+    $("pf-layout").addEventListener("change", () => this._formVisibility());
+    $("pf-route-kind").addEventListener("change", () => this._formVisibility());
+    $("pf-place").addEventListener("change", () => {
+      const c = CITIES.find((x) => x[0] === $("pf-place").value);
+      if (c) $("pf-candle").value = c[4];
+      this._formVisibility();
+    });
     $("phone-template").addEventListener("click", () => {
       if (!$("phone-cfg").value.trim() || confirm(this.t("phone.template_confirm"))) $("phone-cfg").value = TEMPLATE;
     });
@@ -477,6 +501,116 @@ class PhonePanel {
       if (!(await promptInstall())) this.open("install");
     });
     inst.addEventListener("close", () => lsSet(OFFER_INSTALL_KEY, null));
+
+    $("phone-backup-yes").addEventListener("click", async () => {
+      $("phone-backup").close();
+      try {
+        await this._export(FILES.find((f) => f.kind === "backup"));
+      } catch (e) {
+        this.open("status");
+        this.setMessage(String(e && e.message || e), "bad");
+      }
+    });
+  }
+
+  /** Once per learned sound, after the Shabbat it was learned (or re-checked) in: offer a backup,
+   *  so a cleared browser or a new phone need not learn again. Never inside the elevator window. */
+  _maybeAskBackup() {
+    const s = this.api.lastState, lv = s && s.phone && s.phone.learned;
+    if (!lv || !lv.at) return;
+    const stamp = String(lv.rechecked_at || lv.at);
+    if (lsGet(BACKUP_SKIP_KEY)) { lsSet(BACKUP_ASKED_KEY, stamp); lsSet(BACKUP_SKIP_KEY, null); return; }
+    if (lsGet(BACKUP_ASKED_KEY) === stamp) return;
+    const cal = s.calendar;
+    if (cal && cal.enabled && cal.now && (cal.now.in_elevator_window || cal.now.issur_melacha)) return;
+    if (this.dlg.open || $("phone-install").open || document.querySelector("dialog[open]")) return;
+    lsSet(BACKUP_ASKED_KEY, stamp);
+    $("phone-backup").showModal();
+  }
+
+  // ------------------------------------------------ the setup form
+  _fillPlaces(selected) {
+    const sel = $("pf-place");
+    sel.textContent = "";
+    sel.add(new Option(this.t("phone.form.place_none"), ""));
+    const names = CITIES.map((c) => [c[0], this.t("city." + c[0])]).sort((a, b) => a[1].localeCompare(b[1], document.documentElement.lang || undefined));
+    for (const [id, name] of names) sel.add(new Option(name, id));
+    sel.add(new Option(this.t("phone.form.place_other"), "other"));
+    sel.value = selected || "";
+  }
+
+  _formVisibility() {
+    $("pf-layout-box").hidden = !$("pf-layout").checked;
+    $("pf-twice").hidden = $("pf-layout").checked; // with the route, both visits are on the timeline
+    $("pf-route-field").hidden = $("pf-route-kind").value !== "custom";
+    const place = $("pf-place").value;
+    $("pf-other-box").hidden = place !== "other";
+    $("pf-candle-field").hidden = !place;
+  }
+
+  /** The form's fields from the current config (Python reads the YAML); empty for a first setup. */
+  async _fillForm() {
+    $("pf-name").placeholder = this.t("app.title");
+    const f = { name: "", floor: "", layout: false, floors: "", route_kind: "updown", route: "", dwell: null, place: "", candle: null };
+    const box = $("phone-form");
+    if (this.api.config) {
+      $("pf-loading").hidden = false;
+      box.classList.add("busy");
+      try {
+        const r = await this.api._call({ type: "config_form", text: this.api.config }, null, 90000);
+        if (!r.ok) throw new Error(r.error);
+        Object.assign(f, r.form);
+      } catch (e) {
+        this.setMessage(this.t("phone.form.unreadable", { error: String(e && e.message || e) }), "bad");
+        $("phone-cfg-box").open = true;
+      } finally {
+        $("pf-loading").hidden = true;
+        box.classList.remove("busy");
+      }
+    }
+    const v = (x) => (x === null || x === undefined ? "" : String(x));
+    $("pf-name").value = f.name;
+    $("pf-floor").value = f.floor;
+    $("pf-layout").checked = !!f.layout;
+    $("pf-floors").value = f.floors;
+    $("pf-route-kind").value = f.route_kind || "updown";
+    $("pf-route").value = f.route;
+    $("pf-dwell").value = v(f.dwell);
+    const known = f.place && CITIES.some((c) => c[0] === f.place);
+    this._fillPlaces(known ? f.place : f.place ? "other" : "");
+    $("pf-lat").value = v(f.latitude);
+    $("pf-lon").value = v(f.longitude);
+    $("pf-israel").checked = f.israel !== false;
+    $("pf-candle").value = v(f.candle ?? (known ? CITIES.find((c) => c[0] === f.place)[4] : ""));
+    this._formVisibility();
+  }
+
+  /** "form:<code>:<params>:<English>" from Python, in the page's language when there is a string for it. */
+  _formError(err) {
+    const m = /^form:(\w+):(\{.*?\}):([\s\S]*)$/.exec(String(err || ""));
+    if (!m) return err;
+    const key = "phone.form.err." + m[1];
+    let p = {};
+    try { p = JSON.parse(m[2]); } catch { /* keep {} */ }
+    if (p.what) p.what = this.t("phone.form." + p.what);
+    const text = this.t(key, p);
+    return text === key ? m[3] : text;
+  }
+
+  _readForm() {
+    const place = $("pf-place").value;
+    const f = {
+      name: $("pf-name").value.trim(), floor: $("pf-floor").value.trim(), layout: $("pf-layout").checked,
+      floors: $("pf-floors").value, route_kind: $("pf-route-kind").value, route: $("pf-route").value,
+      dwell: $("pf-dwell").value, place, candle: $("pf-candle").value,
+    };
+    const c = CITIES.find((x) => x[0] === place);
+    if (c) Object.assign(f, { latitude: c[1], longitude: c[2], elevation_m: c[3], israel: true, timezone: "Asia/Jerusalem" });
+    else if (place === "other") {
+      Object.assign(f, { latitude: $("pf-lat").value, longitude: $("pf-lon").value, israel: $("pf-israel").checked,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jerusalem" });
+    }
+    return f;
   }
 
   _buildFiles() {
@@ -586,8 +720,10 @@ class PhonePanel {
   open(where) {
     const cfg = this.api.config;
     $("phone-cfg").value = cfg || TEMPLATE;
-    $("phone-cfg-box").open = where === "setup" || where === "error";
+    $("phone-cfg-box").open = where === "error";
+    this._fillForm();
     $("phone-install-manual").hidden = true;
+    $("pf-mic-note").hidden = !!cfg; // the first setup: the microphone question comes next
     if (where === "error") this.setMessage(this.t("phone.engine_error", { detail: this.api.engine.detail }), "bad");
     if (!this.dlg.open) this.dlg.showModal();
     this.update(); // (fills the panel only while it is open)
@@ -624,6 +760,7 @@ class PhonePanel {
     const warn = a.unpluggedWarning();
     if (warn) $("phone-battery-text").textContent = t("phone.battery_warning", { level: Math.round(a.battery.level * 100) });
     $("phone-battery").hidden = !warn;
+    this._maybeAskBackup();
     // not listening: a warning that stays until it is fixed, with the way to fix it
     const micOff = a.config && (a.mic.state === "blocked" || a.mic.state === "lost");
     if (micOff) {
@@ -697,8 +834,11 @@ class PhonePanel {
     let bText = t("phone.building.none");
     if (a.config && s && s.building) {
       const fl = s.building.floors || [];
-      bText = t("phone.building.summary", { name: buildingName(s.building) || "-", n: fl.length,
-        from: fl[0] ?? "", to: fl[fl.length - 1] ?? "", floor: ph ? ph.anchor_floor : "?", tz: (s.calendar && s.calendar.timezone) || "-" });
+      const known = !(s.layout && s.layout.floors_known === false);
+      bText = known
+        ? t("phone.building.summary", { n: fl.length, from: fl[0] ?? "", to: fl[fl.length - 1] ?? "", floor: ph ? ph.anchor_floor : "?" })
+        : t("phone.building.floor_only");
+      bText += " " + (s.calendar && s.calendar.location_set === false ? t("phone.building.no_place") : t("phone.building.place_set"));
     } else if (a.config) bText = "…";
     $("phone-building-text").textContent = bText;
 
@@ -713,12 +853,6 @@ class PhonePanel {
     // install
     $("phone-sec-install").hidden = isStandalone();
   }
-}
-
-function buildingName(b) {
-  const n = b && b.name;
-  if (!n || typeof n === "string") return n || "";
-  return Object.values(n)[0] || "";
 }
 
 function fmtTime(s) {

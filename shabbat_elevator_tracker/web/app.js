@@ -190,6 +190,12 @@ function fmtAgo(ms) {
 }
 
 // ---------------------------------------------------------------- floors
+// A phone that knows only its own floor (no building layout): no floor picker, route or shaft;
+// it counts down to the moment the elevator leaves this floor.
+function floorOnly() { return state?.layout?.floors_known === false; }
+// No place set (a phone): the Shabbat window is approximate, so no exact times are shown.
+function placeSet() { return state?.calendar?.location_set !== false; }
+
 function onRouteSet() {
   return new Set((state?.timeline?.stops || []).map((s) => s.floor));
 }
@@ -218,6 +224,12 @@ function buildingName(b) {
 }
 
 function buildFloors() {
+  if (floorOnly()) {
+    ui.floor = state.sync.anchor_floor;
+    ui.picking = false;
+    lastFloorsKey = "";
+    return;
+  }
   const floors = state.building.floors;
   const key = floors.join("|") + (tr?.lang || "");
   if (key === lastFloorsKey) return;
@@ -268,7 +280,7 @@ function showMessage(text, cls) {
 function reasonText() {
   const p = state.prediction;
   if (p.reason === "outside_shabbat") {
-    const ns = state.calendar?.next_span;
+    const ns = placeSet() ? state.calendar?.next_span : null;
     return ns ? t("reason.outside_shabbat", { time: fmtDayTime(Date.parse(ns.window_start)) }) : t("reason.outside_shabbat_plain");
   }
   if (p.reason === "no_sync" && state.sync.state === "provisional") return t("reason.provisional");
@@ -280,9 +292,11 @@ function render() {
   if (!state) {
     if (transport === "none" || transport === "setup") showMessage(t(transport === "none" ? "status.no_server" : "status.phone_setup"), "warn");
     else showMessage(transport === "down" ? t("status.server_down") : t("app.loading"), transport === "down" ? "bad" : "");
+    $("connect-again").hidden = transport !== "none" || phoneMode;
     updateDot();
     return;
   }
+  $("connect-again").hidden = true;
   if (state.api_version !== SUPPORTED_API) return;
   const now = window.__api.now();
   const tl = state.timeline;
@@ -294,12 +308,12 @@ function render() {
 
   // floor picker: big while no floor is chosen (or while changing it), otherwise a title + edit button
   const f = ui.floor;
-  const picking = !f || ui.picking;
+  const picking = !floorOnly() && (!f || ui.picking);
   $("floor-picker").hidden = !picking;
   $("floor-cancel").hidden = !f;
   $("next").hidden = picking;
   document.querySelector(".text-panel").classList.toggle("picking", picking);
-  $("btn-floor").hidden = !f;
+  $("btn-floor").hidden = !f || floorOnly();
   renderNextTitle(f);
   const cd = $("countdown");
   if (!f) {
@@ -313,7 +327,8 @@ function render() {
   } else {
     const n = nextArrival(tl, tl.anchor_time_ms, f, now);
     showMessage("");
-    if (n.here_until !== undefined) {
+    if (floorOnly()) renderLeave(tl, f, n, now);
+    else if (n.here_until !== undefined) {
       cd.classList.add("here");
       $("countdown-value").textContent = t("next.here_now");
       $("next-at").textContent = t("next.doors_close_in", { countdown: fmtCountdown((n.here_until - now) / 1000) });
@@ -348,26 +363,51 @@ function render() {
 
   // car line
   const car = $("car-line");
-  if (pos && pos.kind === "stop") car.textContent = t("car.at_floor", { floor: pos.floor }) + " · " + t("doors." + pos.doors);
+  if (floorOnly()) car.textContent = lostMs > STALE_HIDE_MS ? "" : t("state." + sy.state);
+  else if (pos && pos.kind === "stop") car.textContent = t("car.at_floor", { floor: pos.floor }) + " · " + t("doors." + pos.doors);
   else if (pos) car.textContent = t("car.moving", { from: pos.from, to: pos.to }) + " · " + t("direction." + pos.direction);
   else car.textContent = lostMs > STALE_HIDE_MS ? "" : t("state." + sy.state);
 
   renderRoute(pos);
-  if (document.documentElement.dataset.tier === "lg") {
+  $("shaft-panel").hidden = floorOnly();
+  if (document.documentElement.dataset.tier === "lg" && !floorOnly()) {
     shaft.build(floors, onRouteSet(), ui.floor, t("shaft.title"));
     shaft.update(pos, valid);
   }
   updateDot();
 }
 
+/** Floor only: the countdown is to the moment the elevator leaves this floor (the buzz comes just
+ * before its doors close), a few seconds early. */
+function renderLeave(tl, f, n, now) {
+  const stop = tl.stops.find((s) => s.floor === f);
+  const early = (state.layout.leave_buffer_seconds || 0) * 1000;
+  const cyc = tl.cycle_seconds * 1000;
+  const leave = n.arrive_at + (stop.door_close - stop.arrive) * 1000 - early; // the next visit's
+  const leaveNow = leave - cyc; // the visit before: still to come only while the elevator is here
+  const cd = $("countdown");
+  if (leaveNow > now) {
+    cd.classList.add("here");
+    $("countdown-value").textContent = t("next.here_now");
+    $("next-at").textContent = t("next.leaves_in", { countdown: fmtCountdown((leaveNow - now) / 1000) });
+    $("next-then").textContent = t("next.then_leaves", { time: fmtTime(leave) });
+  } else {
+    cd.classList.remove("here");
+    $("countdown-value").textContent = fmtCountdown((leave - now) / 1000);
+    $("next-at").textContent = t("next.leaves_at", { time: fmtTime(leave) });
+    $("next-then").textContent = t("next.then_leaves", { time: fmtTime(leave + cyc) });
+  }
+}
+
 let nextTitleKey = "";
 function renderNextTitle(f) {
-  const key = (f || "") + (tr?.lang || "");
+  const key = (f || "") + (tr?.lang || "") + floorOnly();
   if (key === nextTitleKey) return;
   nextTitleKey = key;
   const el = $("next-title");
   el.textContent = "";
   if (!f) return;
+  if (floorOnly()) { el.textContent = t("next.title_mine"); return; }
   // "Next arrival at floor {floor}" with the floor number emphasised
   const [before, after = ""] = t("next.title").split("{floor}");
   const num = document.createElement("bdi");
@@ -389,6 +429,9 @@ function updateDot() {
 let routeKey = "";
 function renderRoute(pos) {
   const strip = $("route-strip");
+  $("route-note").hidden = !floorOnly();
+  strip.hidden = floorOnly();
+  if (floorOnly()) return;
   const stops = state.timeline.stops;
   if (!stops.length) return;
   const floors = state.building.floors;
@@ -434,7 +477,7 @@ function renderShabbat() {
     const b = document.createElement("span"); b.className = "v"; b.textContent = v;
     e.append(a, b); grid.appendChild(e);
   };
-  if (span) {
+  if (span && placeSet()) {
     kv(t("shabbat.candle_lighting"), fmtDayTime(Date.parse(span.start)), "main");
     kv(t("shabbat.havdalah"), fmtDayTime(Date.parse(span.end)), "main");
   }
@@ -455,6 +498,13 @@ function renderShabbat() {
                                        year: heb ? hd.year_he : hd.year }), "hdate");
   }
   box.appendChild(grid);
+  if (!placeSet()) { // a phone with no city: the times would be another city's
+    const note = document.createElement("p");
+    note.className = "next-note";
+    note.textContent = t("shabbat.no_place");
+    box.appendChild(note);
+    return;
+  }
   const line = document.createElement("p");
   line.className = "now-line";
   const badge = document.createElement("span");
@@ -577,7 +627,8 @@ function setupControls() {
     $("set-keepawake").checked = ui.keepawake;
     $("set-video").checked = ui.video;
     $("screen-hint").hidden = window.isSecureContext; // the warning is only for plain http://
-    $("advanced").open = false; // server and debug stay folded until asked for
+    $("server-box").open = !phoneMode && apiBase === null; // nothing chosen yet: show where to choose
+    $("advanced").open = false; // the screen workaround and debug stay folded until asked for
     $("screen-mode").textContent = t("screen." + screenMode);
     $("test-result").textContent = "";
     dlg.showModal();
@@ -635,15 +686,23 @@ const pageStart = Date.now();
 
 // A floor chosen (or preset with ?floor=) means a device that is set up, including ones from
 // before this dialog existed: they keep only the "unreachable" message too.
-const setUp = () => store.get(REACHED_KEY) || store.get("floor:" + apiBase);
+// With no server chosen (and not in phone mode) nothing works yet, so there is nothing a pop-up
+// could interrupt: marks left by phone mode (it has no server either) do not count.
+const setUp = () => apiBase !== null && (store.get(REACHED_KEY) || store.get("floor:" + apiBase));
 
-function maybeConnectDialog() {
-  if (phoneMode || state || setUp()) return;
-  if (transport === "down") {
-    if (Date.now() - pageStart < CONNECT_DELAY_MS) { setTimeout(maybeConnectDialog, CONNECT_DELAY_MS); return; }
-  } else if (transport !== "none") return; // no server chosen at all: ask at once
+// "Not now" holds for this page load only: a reload with still nothing working asks again (and
+// the button under the message opens it any time).
+let connectDismissed = false;
+
+function maybeConnectDialog(force = false) {
+  if (phoneMode || state || (setUp() && !force)) return;
+  if (!force) {
+    if (transport === "down") {
+      if (Date.now() - pageStart < CONNECT_DELAY_MS) { setTimeout(maybeConnectDialog, CONNECT_DELAY_MS); return; }
+    } else if (transport !== "none") return; // no server chosen at all: ask at once
+    if (connectDismissed) return;
+  }
   $("connect-text").textContent = t(transport === "none" ? "connect.text_none" : "connect.text");
-  try { if (sessionStorage.getItem("connect.dismissed")) return; } catch { /* private mode */ }
   const dlg = $("connect");
   if (dlg.open || $("settings").open) return;
   $("connect-url").value = apiBase ?? "";
@@ -653,7 +712,8 @@ function maybeConnectDialog() {
 
 function setupConnect() {
   const dlg = $("connect");
-  dlg.addEventListener("close", () => { try { sessionStorage.setItem("connect.dismissed", "1"); } catch { /* ignore */ } });
+  dlg.addEventListener("close", () => { connectDismissed = true; });
+  $("btn-connect-again").addEventListener("click", () => maybeConnectDialog(true));
   const test = async () => {
     const out = $("connect-result");
     const base = $("connect-url").value.trim();

@@ -1203,7 +1203,10 @@ runs everything; nothing is sent out.
 - **Tests:** `tests/test_embedded.py` (an unfamiliar synthetic building: a 4-minute cycle and a
   buzz at 2.6-3.4 kHz is learned from the first hour, then tracked); `tools/pyodide_smoke.mjs`
   runs the same scenario (`tools/phone_smoke.py`) inside Pyodide in Node and checks it matches
-  CPython exactly.
+  CPython exactly. `tools/browser_smoke.mjs` needs only Chrome: headless, muted, with Chrome's
+  fake microphone, it checks the first-visit dialog, the setup form starting the listener, and
+  runs the scenario in a module worker with the phone's own Pyodide (from its CDN), again
+  compared with CPython. The scenario includes a phone moved after learning (the re-check).
 - **Background:** a test (Android 13, Chrome) showed Android silences the microphone of a
   background app and Chrome freezes the page (no chunks, timers stopped), while the recording stays
   open. So on `visibilitychange` to hidden the page saves, stops the tracks and suspends the
@@ -1221,6 +1224,41 @@ runs everything; nothing is sent out.
   battery level; closing it hides the banner only. Each new time off the charger warns again. The panel shows the power
   state. "Charging" is Chrome's plugged-in flag: a Samsung holding at 85% (battery protection)
   still counts as charging.
+- **Only the phone's own floor (no layout):** a config without `building.floors` and
+  `elevator.route` is valid on a phone. Inside, `embedded.phone_config` builds a two-stop route
+  (this floor and one stop standing for the rest of the round, whose dwell takes up the rest of
+  the cycle, so this floor's dwell is not stretched) and sets
+  `anchor.sound_before_doors_close_seconds: 1`. The state says `layout.floors_known: false`; the
+  page then hides the floor picker, the route and the shaft, and counts down to the doors closing
+  minus `phone.leave_buffer_seconds` (5): the buzz is the one moment that is measured, the arrival
+  would need the dwell. Learning skips the route fit.
+- **No place:** without `calendar.latitude`/`longitude` the calendar uses Tel Aviv with the
+  elevator window widened to 30 minutes on both sides (Jerusalem lights candles about 22 minutes
+  before Tel Aviv); `calendar.location_set: false` makes the page hide candle lighting, havdalah,
+  the window and the "Shabbat now" badge, and ask for a city.
+- **Moved after learning (re-check):** only when the phone learned the sound itself
+  (`learned.json`, not `detector.band_hz` in the config) and the calendar is on. Inside an
+  elevator window with no sync since it opened, the band features are buffered (as while
+  learning); with an hour buffered, `calibrate` runs on it again (then every
+  `learn_every_minutes`). Taken only if `accept()` passes and the cycle is within 2% (at least
+  3 s) of the learned one: then the new `band_hz`, `threshold_db` and `release_db` replace the
+  old, the saved sync state is dropped (its reference sound is the old spot's), and
+  `rechecked_at` is stored. The cycle and travel times are kept. Outside the window nothing is
+  buffered. There is deliberately no "I moved the phone" button: a mistaken tap would undo a
+  good learning.
+- **Backup offer:** once per learned sound (`learned.at`, or `rechecked_at`), and only outside
+  the elevator window and issur melacha, the page offers to save the full backup. Importing a
+  learned sound or a backup counts as having one.
+- **No server chosen** (the generic site): the connect dialog opens on every page load until a
+  server or phone mode is chosen; *Not now* holds for that load only, and a button under the
+  message opens it again. Settings shows *Where the times come from* unfolded until then.
+  Devices that have reached a server keep the old rule (never a dialog by itself).
+- **Setup form:** the phone panel edits the config through a form (floor; floors, route as "every
+  floor up and down" or a list, dwell; city from a list of Israeli cities or coordinates;
+  candle-lighting minutes; name). Python does both directions (`config_form`, `form_config`), so
+  keys the form does not show are kept, and the result is checked like an import. Form mistakes
+  carry a code (`FormError`) so the page shows them in its language. The YAML editor stays under
+  *Edit as text*.
 - **Known limits:** a tab Android kills is not restarted (an installed page restarts its audio
   after a reload without a tap; a plain tab needs one); the anchor floor visited twice per
   round is not handled (as on the server).
