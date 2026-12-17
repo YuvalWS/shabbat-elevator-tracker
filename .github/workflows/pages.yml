@@ -3,9 +3,11 @@
 # its own page; this does not touch it.
 name: Pages
 
+# Deployed from main on every push (work is tested on dev first and merged after approval);
+# a push during Shabbat fails the guard below: run it by hand after havdalah.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
     inputs:
       force:

@@ -1195,7 +1195,8 @@ runs everything; nothing is sent out.
 - **Generic site:** `tools/build_site.py` copies `web/`, sets `DEFAULT_API_BASE = null` (no
   default server: the page asks at once where the times come from) and adds `phone/tracker.zip`.
   The bundle is fetched relative to the page, so the site works from a sub-path.
-  `.github/workflows/pages.yml` deploys it on a `v*` tag or by hand, after the tests, and not
+  `.github/workflows/pages.yml` deploys it on every push to `main` (work is tested on `dev` and
+  merged after approval) or by hand, after the tests, and not
   between Friday 12:00 and Saturday 23:59 Israel time (`tools/shabbat_guard.py`, `force` to
   override): a phone restarting during Shabbat loads site files network-first.
 - **Offline:** `web/phone-sw.js` (registered only in phone mode) serves this site's files from

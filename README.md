@@ -270,7 +270,7 @@ out (say during Shabbat) it only shows "server unreachable".
 - **The generic site** (GitHub Pages, built by `.github/workflows/pages.yml`) is the same page
   with no default server, for a building whose phone is the listener, or for choosing any server:
   `https://yuvalws.github.io/shabbat-elevator-tracker/?api=https://<your server>` opens it on that server and remembers it.
-  It is deployed only from a version tag (`git tag v0.2.0 && git push --tags`) or by hand, and
+  It is deployed from `main` on every push (or by hand), after the tests, and
   never from Friday 12:00 to Saturday night (Israel time; `tools/shabbat_guard.py`), because a
   phone that restarts during Shabbat loads the site's files again. To enable it: repository
   *Settings → Pages → Source: GitHub Actions*; a custom domain is set there too (not in a
@@ -330,6 +330,10 @@ node --test tests/web/model.test.mjs     # web model vs Python fixture
 node tools/browser_smoke.mjs             # phone page in desktop Chrome (headless, fake mic)
 sh tools/run-ha-tests.sh                 # Home Assistant tests (Docker)
 ```
+
+Work goes to the `dev` branch, where CI runs the tests. `main` is what is live: a push to it
+deploys the generic site, and a building's server updates from it. Merge `dev` into `main` only
+once it is tested.
 
 Tests on real recordings run when `test-data/` exists locally (it is git-ignored and
 never pushed). For a live-looking demo from recordings:

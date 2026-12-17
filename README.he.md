@@ -253,7 +253,7 @@ docker compose up -d
 - **האתר הכללי** (GitHub Pages, נבנה על ידי `.github/workflows/pages.yml`) הוא אותו דף בלי שרת
   ברירת מחדל, לבניין שהטלפון הוא המאזין שלו, או לבחירת שרת כלשהו:
   `https://yuvalws.github.io/shabbat-elevator-tracker/?api=https://<your server>` פותח אותו על השרת
-  הזה וזוכר אותו. הוא עולה רק מתגית גרסה (`git tag v0.2.0 && git push --tags`) או ידנית, ואף פעם
+  הזה וזוכר אותו. הוא עולה מ-`main` בכל דחיפה (או ידנית), אחרי הבדיקות, ואף פעם
   לא משישי 12:00 עד מוצאי שבת (שעון ישראל; `tools/shabbat_guard.py`), כי טלפון שמופעל מחדש בשבת
   טוען שוב את קובצי האתר. כדי להפעיל אותו: במאגר *Settings → Pages → Source: GitHub Actions*;
   שם גם מגדירים דומיין משלכם (לא בקובץ `CNAME`). ‏`python tools/build_site.py _site` בונה אותו
@@ -312,6 +312,9 @@ node --test tests/web/model.test.mjs     # web model vs Python fixture
 node tools/browser_smoke.mjs             # phone page in desktop Chrome (headless, fake mic)
 sh tools/run-ha-tests.sh                 # Home Assistant tests (Docker)
 ```
+
+העבודה נעשית בענף `dev`, שבו ה-CI מריץ את הבדיקות. `main` הוא מה שפועל בפועל: דחיפה אליו מעלה את
+האתר הכללי, ושרת של בניין מתעדכן ממנו. ממזגים את `dev` ל-`main` רק אחרי שנבדק.
 
 בדיקות על הקלטות אמיתיות רצות כשתיקיית `test-data/` קיימת מקומית (היא ב-git-ignore ואף פעם לא
 נדחפת). להדגמה חיה מהקלטות: `SET_DEV_CLOCK_SPEED=10` עם `audio.source: "loop:<dir>"` מנגן אותן
