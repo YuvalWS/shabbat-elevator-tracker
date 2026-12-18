@@ -1,13 +1,17 @@
 # The generic site on GitHub Pages: the page with no default server, for buildings whose phone
 # is the listener (or any server, chosen on the page). A building's own server keeps serving
 # its own page; this does not touch it.
+#
+# One Pages site holds two builds: main at the root, and dev under /dev/ (a test build, with
+# its own storage on the phone). A push to either branch rebuilds both, so each push to dev can
+# be tried on a phone at .../dev/ before it is merged.
 name: Pages
 
-# Deployed from main on every push (work is tested on dev first and merged after approval);
-# a push during Shabbat fails the guard below: run it by hand after havdalah.
+# A push during Shabbat fails the guard below (the whole site is redeployed, main included):
+# run it by hand after havdalah.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       force:
@@ -27,17 +31,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          path: dev
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - name: Not during Shabbat
         env:
           FORCE: ${{ inputs.force && '1' || '0' }}
-        run: python tools/shabbat_guard.py
+        run: python main/tools/shabbat_guard.py
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: pip install -e ".[dev]"
-      - run: pytest -q
-      - run: python tools/build_site.py _site
+      # the branch that was pushed is tested; the other one was when it was pushed
+      - name: Test ${{ github.ref_name }}
+        working-directory: ${{ github.ref_name == 'dev' && 'dev' || 'main' }}
+        run: pip install -e ".[dev]" && pytest -q
+      - name: Build main (the site's root)
+        run: pip install --no-deps -e ./main && python main/tools/build_site.py _site
+      - name: Build dev (/dev/)
+        run: pip install --no-deps -e ./dev && python dev/tools/build_site.py --channel dev _site/dev
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

@@ -20,6 +20,12 @@ test("the usual stop orders", () => {
   assert.deepEqual(ROUTES.oddup(fl), ["1", "3", "5", "6", "4", "2", "0"]);
   assert.deepEqual(ROUTES.evenup(floorRange(-1, 2)), ["0", "2", "1", "-1"]);
   assert.equal(ROUTES.evenup(["G", "1", "2"]), null);
+  const f8 = floorRange(0, 8);
+  assert.deepEqual(ROUTES.evenodd_up(f8).join(" "), "0 2 4 6 8 0 1 3 5 7");
+  assert.deepEqual(ROUTES.evenodd_down(f8).join(" "), "0 8 6 4 2 0 7 5 3 1");
+  assert.equal(routeProblem(f8, ROUTES.evenodd_up(f8), "3"), "");
+  assert.equal(ROUTES.evenodd_up(["0", "1"]), null);
+  assert.equal(ROUTES.evenodd_up(["G", "1", "2"]), null);
   for (const k of Object.keys(ROUTES)) assert.equal(routeKind(fl, ROUTES[k](fl)), k);
   assert.equal(routeKind(fl, ["0", "3", "6"]), "custom");
 });

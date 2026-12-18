@@ -2,3 +2,6 @@
 // When hosting the static files elsewhere, set e.g. "https://elevator.example.com", or null for
 // no default server: the page then asks where the times come from (tools/build_site.py does).
 export const DEFAULT_API_BASE = "";
+// A test build beside the main site, on the same origin ("dev": tools/build_site.py --channel dev).
+// Its storage is kept apart, so testing it never touches the main site's phone setup.
+export const CHANNEL = "";

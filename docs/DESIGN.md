@@ -1199,6 +1199,13 @@ runs everything; nothing is sent out.
   merged after approval) or by hand, after the tests, and not
   between Friday 12:00 and Saturday 23:59 Israel time (`tools/shabbat_guard.py`, `force` to
   override): a phone restarting during Shabbat loads site files network-first.
+- **The dev build** (`/dev/` on the same Pages site): every push to `main` or `dev` builds both
+  branches into one artifact (main at the root, `build_site.py --channel dev` under `/dev/`),
+  so each push to `dev` can be tried on a phone before it is merged. The `github-pages`
+  environment allows deploys from `main`, `dev` and `v*` tags. One origin means one storage, so
+  a channel build keeps its own: its `config.js` prefixes every localStorage key with `dev:`,
+  and the worker mounts IndexedDB at `/data-dev` (linked as `/data`). Its manifest and footer
+  say *dev*.
 - **Offline:** `web/phone-sw.js` (registered only in phone mode) serves this site's files from
   the network or, offline, from its cache, and Pyodide's versioned files from the cache first.
 - **Tests:** `tests/test_embedded.py` (an unfamiliar synthetic building: a 4-minute cycle and a
@@ -1281,14 +1288,20 @@ runs everything; nothing is sent out.
     Shabbat, a line offers the building wizard; its ✕ hides it for good. While the phone has no
     prediction and no floors, the main title says "This phone is listening", and the route
     section (only a hint there) is hidden while the suggestion shows.
-- **Building wizard** (`#wizard`): the lowest and highest floor (or names, `G, 1-8`), this
-  phone's floor (tapped), where the Shabbat elevator stops (every floor up and down; up only;
-  down only; even up and odd down; odd up and even down, from `web/setup-model.js`, the last two
-  only for numbered floors; or tapped in by hand, with undo), then the usual dwell and longer
+- **Building wizard** (`#wizard`): its first step says it is optional (without it the phone
+  times your own floor). The floors are numbered (the lowest and highest) or have names (every
+  floor in a list, `P1, G, 1-8`), one or the other; only floors the elevator reaches are needed.
+  Then this phone's floor (tapped), where the Shabbat elevator stops (every floor up and down;
+  up only; down only; even up and odd down; odd up and even down; two rounds from the lowest
+  floor, the even floors then the odd ones, going up or going down: `0 2 4 6 8 0 1 3 5 7`,
+  `0 8 6 4 2 0 7 5 3 1`. From `web/setup-model.js`; odd and even only for numbered floors. Or
+  tapped in by hand, with undo), then the usual dwell and longer
   stops per floor (`elevator.dwell_overrides`). Next is enabled only when a step is answered; a
   route that skips this phone's floor is refused there. There are no made-up defaults except
   the lowest floor 0 and a 10 s dwell. Floors are typed or stepped (any count; the chips wrap);
-  the route previews are cut after 14 stops, while the chosen round is shown whole.
+  the route previews are cut after 14 stops, while the chosen round is shown whole. Enter in a
+  text field (Go on Android's keyboard) is Next: in a `method="dialog"` form it would otherwise
+  press the first button, the ✕, and close the setup.
 - **City dialog** (`#place`): a list of Israeli cities (with each city's candle-lighting custom)
   or coordinates, and the name at the top.
 - **Partial writes:** both screens send only their group of fields to `form_config` (`name`,

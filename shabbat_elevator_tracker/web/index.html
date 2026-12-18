@@ -373,21 +373,26 @@
     <ol class="wiz-dots" id="wiz-dots" aria-hidden="true"><li></li><li></li><li></li><li></li></ol>
 
     <section class="wiz-step" data-step="floors">
+      <p class="wiz-optional" id="wiz-optional" data-i18n="wiz.optional"></p>
       <h3 data-i18n="wiz.floors_title">Which floors does the building have?</h3>
       <p class="muted" data-i18n="wiz.floors_text"></p>
-      <div class="steppers">
-        <div class="stepper" id="wiz-lo"><span data-i18n="wiz.lowest">Lowest floor</span></div>
-        <div class="stepper" id="wiz-hi"><span data-i18n="wiz.highest">Highest floor</span></div>
+      <div class="seg" role="radiogroup">
+        <button type="button" role="radio" id="wiz-mode-range" data-i18n="wiz.mode_range">Numbered floors</button>
+        <button type="button" role="radio" id="wiz-mode-names" data-i18n="wiz.mode_names">Floors with names</button>
       </div>
-      <div class="wiz-chips preview" id="wiz-floors-preview" dir="ltr"></div>
-      <details class="advanced" id="wiz-names">
-        <summary data-i18n="wiz.names">The floors have names (like G or P1)</summary>
-        <div class="adv-body">
-          <label class="field"><span data-i18n="phone.form.floors">Floors, bottom to top</span>
-            <input id="wiz-floors-text" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="P1, G, 1-8">
-            <small data-i18n="phone.form.floors_hint"></small></label>
+      <div id="wiz-range-box">
+        <div class="steppers">
+          <div class="stepper" id="wiz-lo"><span data-i18n="wiz.lowest">Lowest floor</span></div>
+          <div class="stepper" id="wiz-hi"><span data-i18n="wiz.highest">Highest floor</span></div>
         </div>
-      </details>
+      </div>
+      <div id="wiz-names-box" hidden>
+        <label class="field"><span data-i18n="wiz.names_label">Every floor, bottom to top</span>
+          <input id="wiz-floors-text" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" placeholder="P1, G, 1-8">
+          <small data-i18n="wiz.names_hint"></small></label>
+      </div>
+      <small class="muted" data-i18n="wiz.relevant"></small>
+      <div class="wiz-chips preview" id="wiz-floors-preview" dir="ltr"></div>
     </section>
 
     <section class="wiz-step" data-step="mine" hidden>

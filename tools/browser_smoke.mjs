@@ -231,13 +231,23 @@ async function pageChecks(chrome, origin, work) {
   const wiz = (js) => tab.evaluate(`(() => { const $ = (id) => document.getElementById(id); ${js} })()`);
   check("the building step can be skipped too", await wiz("return !$('wiz-back').hidden && /skip/i.test($('wiz-back').textContent)"));
   check("the wizard waits for the highest floor", await wiz("return $('wiz-next').disabled"));
+  // floors with names: instead of the range, and Enter (Android's Go) is Next, not the dialog's ✕
+  await wiz("$('wiz-mode-names').click();");
+  check("names replace the range", await wiz("return $('wiz-range-box').hidden && !$('wiz-names-box').hidden && document.activeElement === $('wiz-floors-text')"));
+  await tab.s("Input.insertText", { text: "P1, G, 1-3" });
+  await tab.s("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await tab.s("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await new Promise((r) => setTimeout(r, 300));
+  check("Enter in the names goes on to this phone's floor", await wiz(
+    "return $('wizard').open && $('wiz-mine').textContent === 'P1G123'"), await wiz("return $('wizard').open + ' ' + $('wiz-mine').textContent"));
+  await wiz("$('wiz-back').click(); $('wiz-mode-range').click();");
   await wiz("const i = $('wiz-hi').querySelector('input'); i.value = '6'; i.dispatchEvent(new Event('input')); $('wiz-next').click();");
   check("floors 0 to 6, then: which floor is this phone on", await wiz(
     "return $('wiz-mine').children.length === 7 && !$('wiz-mine').closest('.wiz-step').hidden && $('wiz-next').disabled"));
   await wiz("[...$('wiz-mine').children].find((b) => b.textContent === '3').click(); $('wiz-next').click();");
   await wiz("[...$('wiz-routes').children].find((b) => b.textContent.includes('6 → 4')).click()"); // odd up, even down
   check("the usual stop orders, with the round shown", await wiz(
-    "return $('wiz-routes').children.length === 6 && $('wiz-route-strip').textContent.replace(/→/g, ' ').split(/\\s+/).filter(Boolean).join(',') === '1,3,5,6,4,2,0'"));
+    "return $('wiz-routes').children.length === 8 && $('wiz-route-strip').textContent.replace(/→/g, ' ').split(/\\s+/).filter(Boolean).join(',') === '1,3,5,6,4,2,0'"));
   await wiz("[...$('wiz-routes').children].pop().click(); for (const f of ['0', '2']) [...$('wiz-custom-floors').children].find((b) => b.textContent === f).click();");
   check("a route that skips this phone's floor is refused", await wiz("return $('wiz-next').disabled && !$('wiz-route-msg').hidden"));
   await wiz("for (const f of ['4', '6', '5', '3', '1']) [...$('wiz-custom-floors').children].find((b) => b.textContent === f).click(); $('wiz-next').click();");
@@ -287,6 +297,22 @@ async function pageChecks(chrome, origin, work) {
   });
   await reset(tab, origin);
 
+  // the dev build beside it (/dev/): the same origin, its own storage
+  await tab.go(origin + "/?phone=1");
+  await tab.waitFor("document.getElementById('phone-welcome').open", 240000, "the main site's welcome step");
+  await tab.evaluate("document.getElementById('welcome-skip').click()");
+  await tab.go(origin + "/dev/?phone=1");
+  await step("the dev build keeps its own storage and says it is the dev build", async () => {
+    await tab.waitFor("document.getElementById('phone-welcome').open", 240000, "the dev build's welcome step");
+    const g = await tab.evaluate(`(async () => ({ keys: Object.keys(localStorage), footer: document.getElementById('version').textContent,
+      dbs: (await indexedDB.databases()).map((d) => d.name) }))()`);
+    const own = g.keys.filter((k) => k.startsWith("dev:"));
+    const ok = own.length > 0 && g.keys.includes("phone.welcomed") && !g.keys.includes("dev:phone.welcomed")
+      && /dev build/.test(g.footer) && g.dbs.includes("/data") && g.dbs.includes("/data-dev");
+    return { ok, detail: JSON.stringify(g) };
+  });
+  await reset(tab, origin);
+
   // "I have a settings file": a new phone from an exported config
   const file = join(work, "elevator-config.yaml");
   writeFileSync(file, "anchor: {floor: '2'}\ncalendar: {latitude: 32.0853, longitude: 34.7818}\n");
@@ -324,8 +350,10 @@ async function engineCheck(chrome, origin, cpython) {
 // ------------------------------------------------------------------ run
 const work = mkdtempSync(join(tmpdir(), "shabbat-elevator-smoke-"));
 const site = join(work, "_site");
-const built = spawnSync(PY, ["tools/build_site.py", site], { cwd: root, encoding: "utf8" });
-if (built.status !== 0) { console.error(built.stderr || built.stdout); process.exit(2); }
+for (const args of [[site], ["--channel", "dev", join(site, "dev")]]) {
+  const built = spawnSync(PY, ["tools/build_site.py", ...args], { cwd: root, encoding: "utf8" });
+  if (built.status !== 0) { console.error(built.stderr || built.stdout); process.exit(2); }
+}
 const cpython = new Promise((ok, fail) => {
   const p = spawn(PY, ["tools/phone_smoke.py"], { cwd: root });
   let out = "";

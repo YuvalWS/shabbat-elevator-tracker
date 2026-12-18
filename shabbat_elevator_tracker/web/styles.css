@@ -357,3 +357,11 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .settings-form .message { font-size: 1rem; padding-block: 2px; }
 #btn-connect-again { min-height: 48px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent);
   color: var(--accent-text); font-weight: 600; padding: 0 16px; cursor: pointer; }
+
+/* the wizard's first step: building info is optional; numbered floors or floors with names */
+.wiz-optional { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--bg);
+  border: 1px solid var(--line); color: var(--muted); line-height: 1.4; }
+.seg { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 12px; padding: 3px; background: var(--bg); }
+.seg button { flex: 1; min-height: 44px; border: 0; border-radius: 9px; background: none; color: var(--muted);
+  font: inherit; font-weight: 600; cursor: pointer; }
+.seg button[aria-checked="true"] { background: var(--accent); color: var(--accent-text); }

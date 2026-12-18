@@ -99,6 +99,16 @@ function chip(text, { cls = "", pressed, onClick } = {}) {
   return b;
 }
 
+/** Enter in a text field (Go on Android's keyboard) means the dialog's main button. Without this
+ *  the form's first button, the ✕, takes it, and the dialog closes. */
+function enterIsNext(dlg, btn) {
+  dlg.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    if (!btn.disabled && !btn.hidden) btn.click();
+  });
+}
+
 function strip(box, route, mine) {
   box.textContent = "";
   route.forEach((f, i) => {
@@ -127,7 +137,9 @@ export class Wizard {
     this.hi = stepper($("wiz-hi"), { min: -19, max: 150, value: NaN, start: 1, onChange: () => this._floorsChanged(), label: t("wiz.highest") });
     this.dwell = stepper($("wiz-dwell"), { min: 2, max: 300, value: DEFAULT_DWELL, onChange: () => {}, label: t("wiz.dwell") });
     $("wiz-floors-text").addEventListener("input", () => this._floorsChanged());
-    $("wiz-names").addEventListener("toggle", () => this._floorsChanged());
+    $("wiz-mode-range").addEventListener("click", () => this._setNames(false));
+    $("wiz-mode-names").addEventListener("click", () => this._setNames(true));
+    enterIsNext(this.dlg, $("wiz-next"));
     $("wiz-back").addEventListener("click", () => (this.step === 0 ? this.dlg.close() : this._go(this.step - 1)));
     this.dlg.addEventListener("close", () => { if (this.done) this.done(this.saved); this.done = null; });
     $("wiz-next").addEventListener("click", () => this._next());
@@ -162,8 +174,8 @@ export class Wizard {
     this.busy = false;
     const floors = f.layout ? f.floor_list || [] : [];
     const range = asRange(floors);
-    $("wiz-names").open = floors.length > 0 && !range;
     $("wiz-floors-text").value = floors.length && !range ? floors.join(", ") : "";
+    this._setNames(floors.length > 0 && !range, false);
     this.lo.value = range ? range[0] : 0;
     this.hi.value = range ? range[1] : NaN;
     this.mine = f.floor || null;
@@ -176,9 +188,20 @@ export class Wizard {
     this._go(0);
   }
 
-  /** The floors as entered: a list of names when that is open and filled in, else the range. */
+  /** Numbered floors (a range) or floors with names (a list): one or the other, never both. */
+  _setNames(on, focus = true) {
+    this.names = on;
+    $("wiz-range-box").hidden = on;
+    $("wiz-names-box").hidden = !on;
+    $("wiz-mode-range").setAttribute("aria-checked", String(!on));
+    $("wiz-mode-names").setAttribute("aria-checked", String(on));
+    if (on && focus) $("wiz-floors-text").focus();
+    this._floorsChanged();
+  }
+
+  /** The floors as entered: the list of names in names mode, else the range. */
   floors() {
-    if ($("wiz-names").open && $("wiz-floors-text").value.trim()) return parseFloors($("wiz-floors-text").value) || [];
+    if (this.names) return parseFloors($("wiz-floors-text").value) || [];
     const lo = this.lo.value, hi = this.hi.value;
     return Number.isFinite(lo) && Number.isFinite(hi) && hi > lo && hi - lo < MAX_FLOORS ? floorRange(lo, hi) : [];
   }
@@ -379,6 +402,7 @@ export class PlaceDialog {
       this._visibility();
     });
     $("pf-save").addEventListener("click", () => this._save());
+    enterIsNext(this.dlg, $("pf-save"));
     this.dlg.addEventListener("close", () => { if (this.done) this.done(this.saved); this.done = null; });
   }
 

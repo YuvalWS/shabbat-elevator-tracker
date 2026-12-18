@@ -1,5 +1,5 @@
+import { CHANNEL, DEFAULT_API_BASE } from "./config.js"; // first: a test build's storage prefix
 import { ApiClient, testServer } from "./api.js";
-import { DEFAULT_API_BASE } from "./config.js";
 import { LANGS, Translator, autoLang, loadStrings } from "./i18n.js";
 import { nextArrival, position } from "./model.js";
 import { Shaft } from "./shaft.js";
@@ -262,7 +262,7 @@ function onState(s) {
   const name = buildingName(s.building);
   $("title").textContent = name || t("app.title");
   document.title = (name ? name + " · " : "") + t("app.title");
-  $("version").textContent = t("footer.version", { v: s.version || "?" });
+  $("version").textContent = t("footer.version", { v: s.version || "?" }) + (CHANNEL ? ` · ${CHANNEL} build` : "");
   buildFloors();
   renderShabbat();
   if (ui.advanced) renderDebug();

@@ -40,7 +40,20 @@ export const ROUTES = {
   down: (fl) => fl.slice().reverse(),
   evenup: (fl) => numeric(fl) ? fl.filter(even).concat(fl.filter((f) => !even(f)).reverse()) : null,
   oddup: (fl) => numeric(fl) ? fl.filter((f) => !even(f)).concat(fl.filter(even).reverse()) : null,
+  // two rounds from the lowest floor: the even floors, back down, then the odd floors
+  evenodd_up: (fl) => twoRounds(fl, (r) => r),
+  evenodd_down: (fl) => twoRounds(fl, (r) => r.slice().reverse()),
 };
+
+/** Lowest, even floors, lowest again, odd floors (each round's order from `order`); numbered
+ *  floors only, and both rounds must have a floor. */
+function twoRounds(fl, order) {
+  if (!numeric(fl) || fl.length < 3) return null;
+  const base = fl[0];
+  const ev = order(fl.filter((f) => f !== base && even(f)));
+  const od = order(fl.filter((f) => f !== base && !even(f)));
+  return ev.length && od.length ? [base, ...ev, base, ...od] : null;
+}
 
 /** The preset a route is, or "custom". */
 export function routeKind(floors, route) {

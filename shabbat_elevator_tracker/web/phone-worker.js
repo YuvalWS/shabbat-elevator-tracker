@@ -4,6 +4,8 @@
 
 // A module worker: importScripts() of a cross-origin script is blocked in some browsers,
 // a module import (a CORS request) is not.
+import { CHANNEL } from "./config.js";
+
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 // (started at once, awaited in boot(): the message handler must exist before any await)
 const pyodideModule = import(PYODIDE + "pyodide.mjs");
@@ -55,8 +57,11 @@ async function boot({ config, sampleRate, bundleUrl }) {
   const r = await fetch(bundleUrl, { cache: "no-cache" });
   if (!r.ok) throw new Error(`${bundleUrl}: HTTP ${r.status}`);
   py.unpackArchive(await r.arrayBuffer(), "zip", { extractDir: "/lib/tracker" });
-  py.FS.mkdirTree("/data");
-  py.FS.mount(py.FS.filesystems.IDBFS, {}, "/data");
+  // IndexedDB is named after the mount point: a test build keeps its own (/data-dev), seen as /data
+  const store = CHANNEL ? `/data-${CHANNEL}` : "/data";
+  py.FS.mkdirTree(store);
+  py.FS.mount(py.FS.filesystems.IDBFS, {}, store);
+  if (store !== "/data") py.FS.symlink(store, "/data");
   await syncfs(true);
   py.runPython(`
 import logging, sys
