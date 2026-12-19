@@ -1154,7 +1154,16 @@ runs everything; nothing is sent out.
   excess in 10-minute `.npz` segments (uint8 quarter-dB steps, about 1.4 MB per hour before
   compression) for `feature_log_hours`. `export_bundle()` zips config, info, events, the learned
   config, the reports and the segments; `calibrate --features <zip>` runs `calibrate_features`
-  on the segments on a PC. The `phone:` section (learning timing, minimum cycle, feature log) is
+  on the segments on a PC.
+- **Test data** (`phone.feature_log: shabbat`; the panel's *Advanced* switch, or `?testdata=1`
+  in a link, which `form_config({"test_data": true})` writes once and then leaves the address):
+  `FeatureLog` keeps segments only while `calendar.current_span` holds (the elevator window),
+  so the weekday home is never kept. The first frame of a new span deletes the previous span's
+  segments (`begin_span`, `features/span.json`): one Shabbat at a time, kept until the next
+  starts. At `FEATURE_LOG_MAX_MB` (150, over 100 hours) it stops, keeping the start, where
+  learning happens. `export_test_data()` zips the segments, the reports, the events and the
+  config without `building.name` and the coordinates. After the span (havdalah and the window's
+  end) the page offers the file once per span (`phone.testDataAsked`). Nothing is sent. The `phone:` section (learning timing, minimum cycle, feature log) is
   read only by the phone and removed before the config is validated.
 - **Anchor among noise:** in a flat (TV, talking) two unrelated sounds often sit a cycle apart
   by chance, and the old "another sound 1-2 cycles away (+-5 s)" test let them in: a phone test

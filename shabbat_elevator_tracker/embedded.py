@@ -49,13 +49,18 @@ LEARNED_FILE = "learned.json"
 REPORTS_KEPT = 20
 FEATURE_SEGMENT_SECONDS = 600
 FEATURE_SCALE = 4.0  # stored as uint8 quarter-dB steps (excess is clipped to 0..40 dB)
+FEATURE_LOG_MAX_MB = 150.0  # feature_log: shabbat stops there (over 100 hours: Shabbat and a two-day festival)
+SPAN_FILE = "span.json"  # feature_log: shabbat: the Shabbat (elevator window) the features are from
 
 # The `phone:` section of the config (only the phone reads it).
 PHONE_DEFAULTS = {
     "learn_min_minutes": 60,  # the analysis needs an hour of the elevator running
     "learn_every_minutes": 30,
     "min_cycle_seconds": 90,  # shortest cycle searched; a small building cycles faster than 5 min
-    "feature_log": "off",  # off | spectra: keep the band features for `calibrate --features`
+    # off | shabbat | spectra: keep the band features (never audio) for `calibrate --features`.
+    # shabbat (the "test data" switch): only inside the elevator window, kept until the next one
+    # starts, at most FEATURE_LOG_MAX_MB. spectra: all the time, the last feature_log_hours.
+    "feature_log": "off",
     "feature_log_hours": 36,
     # with no building layout the screen counts down to the moment the elevator leaves this
     # floor (the buzz is just before its doors close), this many seconds early
@@ -116,8 +121,8 @@ def phone_settings(raw: dict) -> dict:
     out = PHONE_DEFAULTS | ph
     if out["feature_log"] is False:  # YAML reads a bare off as false
         out["feature_log"] = "off"
-    if out["feature_log"] not in ("off", "spectra"):
-        raise ValueError("phone.feature_log must be off or spectra")
+    if out["feature_log"] not in ("off", "shabbat", "spectra"):
+        raise ValueError("phone.feature_log must be off, shabbat or spectra")
     for k in ("learn_min_minutes", "learn_every_minutes", "min_cycle_seconds", "feature_log_hours"):
         if not float(out[k]) > 0:
             raise ValueError(f"phone.{k} must be > 0")
@@ -324,7 +329,7 @@ def form_config(text: str, form: dict | str) -> str:
     """The config with the setup screens' fields written in (other keys are kept); checked like an
     import. Only the groups the form carries change: "name"; "layout" (with floor, floors, route,
     dwell and stops, the longer stops as {floor: seconds}); "dwell"; "place" (with its
-    coordinates and candle lighting)."""
+    coordinates and candle lighting); "test_data" (true/false: phone.feature_log shabbat/off)."""
     if isinstance(form, str):
         form = json.loads(form)
     raw = parse_user_config(text) if (text or "").strip() else {}
@@ -394,6 +399,16 @@ def form_config(text: str, form: dict | str) -> str:
             e.pop("dwell_seconds", None)
         else:
             e["dwell_seconds"] = dwell
+    if "test_data" in form:  # the switch for feature_log: shabbat
+        ph = dict(_section(raw, "phone"))
+        if form.get("test_data"):
+            ph["feature_log"] = "shabbat"
+        else:
+            ph.pop("feature_log", None)
+        if ph:
+            raw["phone"] = ph
+        else:
+            raw.pop("phone", None)
     if "place" in form:
         place = str(form.get("place") or "")
         if place:
@@ -595,17 +610,47 @@ class FeatureLog:
     steps, bands of 100 Hz up to 4 kHz) and sr. About 1.4 MB per hour before compression.
     """
 
-    def __init__(self, directory: Path, sample_rate: int, keep_hours: float) -> None:
+    def __init__(self, directory: Path, sample_rate: int, keep_hours: float, per_span: bool = False,
+                 max_mb: float = FEATURE_LOG_MAX_MB) -> None:
         self.dir = directory / "features"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.sr = sample_rate
         self.nb = int(min(LEARN_MAX_HZ, sample_rate / 2) // BAND_HZ)
         self.keep = keep_hours * 3600
+        self.per_span = per_span  # feature_log: shabbat (see begin_span; prune keeps everything)
+        self.max_bytes = max_mb * 1e6
+        self.full = self.size() >= self.max_bytes
         self._t: list[np.ndarray] = []
         self._x: list[np.ndarray] = []
         self._start: float | None = None
 
+    def size(self) -> int:
+        return sum(p.stat().st_size for p in self.dir.glob("*.npz"))
+
+    def span(self) -> dict | None:
+        try:
+            return json.loads((self.dir / SPAN_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def begin_span(self, span) -> bool:
+        """feature_log: shabbat: the first frame of a new Shabbat (elevator window) replaces the
+        last one's features. True when that happened."""
+        old = self.span()
+        if old and old.get("window_start") == span.window_start:
+            return False
+        self._t, self._x, self._start = [], [], None
+        for p in self.dir.glob("*.npz"):
+            p.unlink(missing_ok=True)
+        info = {"window_start": span.window_start, "window_end": span.window_end, "start": span.start,
+                "end": span.end, "days": span.days}
+        (self.dir / SPAN_FILE).write_text(json.dumps(info), encoding="utf-8")
+        self.full = False
+        return True
+
     def add(self, times: np.ndarray, excess: np.ndarray) -> None:
+        if self.full:
+            return
         if self._start is None:
             self._start = float(times[0])
         self._t.append(np.asarray(times, np.float64).copy())
@@ -622,8 +667,18 @@ class FeatureLog:
         np.savez_compressed(self.dir / f"{int(self._start)}.npz", t0=np.float64(t[0]),
                             dt=(t - t[0]).astype(np.float32), excess=np.concatenate(self._x),
                             sr=np.int32(self.sr), scale=np.float32(FEATURE_SCALE))
+        if self.size() >= self.max_bytes:  # the cap: stop here (the start of Shabbat matters most)
+            self.full = True
+            log.warning("feature log: %.0f MB reached, not keeping more", self.max_bytes / 1e6)
+
+    def summary(self) -> dict:
+        files = sorted(self.dir.glob("*.npz"))
+        return {"bytes": self.size(), "segments": len(files), "full": self.full, "span": self.span(),
+                "first": int(files[0].stem) if files else None, "last": int(files[-1].stem) if files else None}
 
     def prune(self, now: float) -> None:
+        if self.per_span:  # kept until the next Shabbat starts (begin_span)
+            return
         for p in self.dir.glob("*.npz"):
             try:
                 if int(p.stem) < now - self.keep:
@@ -662,8 +717,9 @@ class Phone:
         self.learned = self._load_learned()
         self.store: StateStore | None = None
         self.buffer = FeatureBuffer(self.sr)
-        self.feature_log = (FeatureLog(self.dir, self.sr, float(self.settings["feature_log_hours"]))
-                            if self.settings["feature_log"] == "spectra" else None)
+        mode = self.settings["feature_log"]
+        self.feature_log = (FeatureLog(self.dir, self.sr, float(self.settings["feature_log_hours"]),
+                                       per_span=mode == "shabbat") if mode != "off" else None)
         self.last_try: float | None = None
         self.last_result: dict | None = None
         self.watching = False  # buffering for a re-check (see _recheck_due)
@@ -717,7 +773,16 @@ class Phone:
         if self.learning or self.watching:
             self.buffer.add(times, excess)
         if self.feature_log:
-            self.feature_log.add(times, excess)
+            fl = self.feature_log
+            if fl.per_span:  # only inside the elevator window: never the weekday home
+                cal = self.svc.calendar
+                span = cal.current_span(float(times[-1])) if cal.enabled else None
+                if span is None:
+                    return
+                if fl.begin_span(span):
+                    self.store.add_event({"type": "test_data", "at": float(times[0]), "state": "new_shabbat",
+                                          "window_start": span.window_start})
+            fl.add(times, excess)
 
     @property
     def cfg(self) -> Config:
@@ -880,6 +945,31 @@ class Phone:
                     z.write(p, f"{sub}/{p.name}")
         return buf.getvalue()
 
+    def export_test_data(self) -> bytes | None:
+        """feature_log: shabbat: one zip to share for testing. The band features of the last
+        Shabbat (loudness per 100 Hz band, 10 times a second: no audio, no speech), the learning
+        reports, the event log, and the config without the building's name and coordinates."""
+        if not self.feature_log or not any(self.feature_log.dir.glob("*.npz")):
+            return None
+        self.feature_log.flush()
+        raw = copy.deepcopy(self.raw_user)
+        (raw.get("building") or {}).pop("name", None)
+        cal = raw.get("calendar") or {}
+        for k in ("latitude", "longitude", "elevation_m", "place"):
+            cal.pop(k, None)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("config.yaml", yaml.safe_dump(raw, sort_keys=False, allow_unicode=True) if raw else "")
+            z.writestr("info.json", json.dumps({
+                "exported_at": self.clock.now(), "sample_rate": self.sr, "kind": "test_data",
+                "shabbat": self.feature_log.span(), "settings": self.settings,
+                "learned": (self.learned or {}).get("summary")}, indent=1, default=str))
+            z.writestr("events.jsonl", self.export_events())
+            for sub in ("learn", "features"):
+                for p in sorted((self.dir / sub).glob("*")) if (self.dir / sub).exists() else []:
+                    z.write(p, f"{sub}/{p.name}")
+        return buf.getvalue()
+
     def export_file(self, kind: str) -> bytes | None:
         """One file for the page to download or share: learned (learned.json), learned_config
         (the config with the learned values), events (JSON lines) or backup (the zip). None when
@@ -893,6 +983,8 @@ class Phone:
             return self.export_events().encode()
         if kind == "backup":
             return self.export_bundle()
+        if kind == "test_data":
+            return self.export_test_data()
         raise ValueError(f"unknown file kind {kind!r}")
 
     def relearn(self) -> None:
@@ -912,6 +1004,7 @@ class Phone:
         lv = {"learning": self.learning, "buffered_minutes": round(self.buffer.seconds / 60, 1),
               "needed_minutes": float(self.settings["learn_min_minutes"]), "last_try": self.last_result,
               "feature_log": self.settings["feature_log"], "sound_in_config": knows_sound(self.raw_user),
+              "test_data": self.feature_log.summary() if self.feature_log and self.feature_log.per_span else None,
               "anchor_floor": str(self.cfg.anchor["floor"])}
         if self.learned:
             c = self.learned.get("config") or {}

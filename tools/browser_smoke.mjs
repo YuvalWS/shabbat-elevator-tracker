@@ -297,6 +297,34 @@ async function pageChecks(chrome, origin, work) {
   });
   await reset(tab, origin);
 
+  // test data from a link: ?testdata=1 turns the switch on once, then leaves the address
+  await tab.go(origin + "/?phone=1&testdata=1");
+  await step("a link with testdata=1 turns on keeping Shabbat's sound data", async () => {
+    await tab.waitFor("window.__api && window.__api.lastState && window.__api.lastState.phone.feature_log === 'shabbat'", 240000, "the switch");
+    await tab.evaluate("document.querySelectorAll('dialog[open]').forEach((d) => d.close()); window.__api.panel.open('status')");
+    const g = await tab.evaluate(`({ cfg: window.__api.config, url: location.search, on: document.getElementById('phone-test-data').checked,
+      status: document.getElementById('phone-test-status').textContent })`);
+    return { ok: /feature_log: shabbat/.test(g.cfg) && !/testdata/.test(g.url) && g.on && g.status.length > 0, detail: JSON.stringify(g) };
+  });
+  await tab.evaluate("document.querySelector('dialog[open]') && document.querySelector('dialog[open]').close()");
+  await tab.evaluate(`(() => { const a = window.__api; const s = structuredClone(a.lastState);
+    const ago = (h) => Date.now() / 1000 - h * 3600;
+    s.phone.test_data = { bytes: 31e6, segments: 150, full: false, first: ago(26), last: ago(1.2),
+      span: { window_start: ago(26.5), window_end: ago(1), start: ago(26), end: ago(1.5) } };
+    s.calendar.now = { ...s.calendar.now, in_elevator_window: false, issur_melacha: false };
+    a.lastState = s; a.panel.update(); })()`);
+  await step("after Shabbat it offers, once, to save that Shabbat's file", async () => {
+    const g = await tab.evaluate(`({ open: document.getElementById('phone-test-ready').open,
+      text: document.getElementById('phone-test-ready-text').textContent })`);
+    await tab.evaluate("document.getElementById('phone-test-ready').close(); window.__api.panel.update()");
+    const again = await tab.evaluate("document.getElementById('phone-test-ready').open");
+    return { ok: g.open && /25/.test(g.text) && /31/.test(g.text) && !again, detail: JSON.stringify(g) };
+  });
+  await tab.evaluate("window.__api.panel.open('status'); document.getElementById('phone-test-data').click()");
+  await step("the switch turns it off again", () => tab.waitFor(
+    "window.__api.lastState.phone.feature_log === 'off' && !/feature_log/.test(window.__api.config)", 120000, "the switch off"));
+  await reset(tab, origin);
+
   // the dev build beside it (/dev/): the same origin, its own storage
   await tab.go(origin + "/?phone=1");
   await tab.waitFor("document.getElementById('phone-welcome').open", 240000, "the main site's welcome step");

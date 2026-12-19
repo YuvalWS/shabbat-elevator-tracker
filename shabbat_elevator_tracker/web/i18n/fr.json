@@ -479,5 +479,15 @@
  "wiz.names_hint": "Écrivez-les tous, séparés par des virgules. Une suite de numéros peut s'écrire 1-8. Par exemple : P1, G, 1-8.",
  "wiz.relevant": "Seuls les étages où va l'ascenseur comptent : laissez de côté ceux où il ne va jamais.",
  "wiz.route.evenodd_up": "Deux tours : étages pairs, puis impairs (en montant)",
- "wiz.route.evenodd_down": "Deux tours : étages pairs, puis impairs (en descendant)"
+ "wiz.route.evenodd_down": "Deux tours : étages pairs, puis impairs (en descendant)",
+ "phone.advanced": "Avancé",
+ "test.toggle": "Garder les données sonores du Chabbat pour les tests",
+ "test.disclaimer": "Il garde seulement le volume de chaque plage de fréquences, dix fois par seconde, pendant que l'ascenseur de Chabbat fonctionne. Ce n'est pas un enregistrement : on ne peut pas y entendre de paroles. Les données restent sur ce téléphone et ne sont jamais envoyées seules ; après Chabbat, vous pouvez enregistrer le fichier et décider de le partager. Chaque Chabbat remplace le précédent, et cela prend au plus 150 Mo.",
+ "test.status": "Gardé du dernier Chabbat : {hours} heures, {mb} Mo.",
+ "test.status_full": "Gardé du dernier Chabbat : {hours} heures, {mb} Mo. La limite de 150 Mo a été atteinte : la suite de ce Chabbat n'a pas été gardée.",
+ "test.status_none": "Rien n'est encore gardé : cela commence avec le prochain ascenseur de Chabbat.",
+ "test.save": "Enregistrer le fichier",
+ "test.ready_title": "Les données sonores du Chabbat sont prêtes",
+ "test.ready_text": "Ce téléphone a gardé les données sonores de ce Chabbat pour les tests : {hours} heures, {mb} Mo. Enregistrez le fichier pour le partager, si vous voulez aider à améliorer le suivi.",
+ "test.ready_private": "Ce n'est pas un enregistrement et il ne contient aucune parole. Rien n'est envoyé seul : le fichier ne va que là où vous l'envoyez."
 }

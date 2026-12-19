@@ -304,6 +304,20 @@
       <small id="phone-install-manual" data-i18n="phone.install_manual" hidden></small>
     </section>
 
+    <section class="phone-sec" id="phone-sec-advanced">
+      <details class="advanced" id="phone-adv">
+        <summary data-i18n="phone.advanced">Advanced</summary>
+        <div class="adv-body">
+          <div class="field">
+            <label class="check"><input type="checkbox" id="phone-test-data"> <span data-i18n="test.toggle">Keep Shabbat's sound data for testing</span></label>
+            <small data-i18n="test.disclaimer"></small>
+            <small id="phone-test-status"></small>
+          </div>
+          <div class="row"><button type="button" id="phone-test-save" data-i18n="test.save">Save the file</button></div>
+        </div>
+      </details>
+    </section>
+
     <section class="phone-sec">
       <h3 class="small-title" data-i18n="phone.sec.leave">Stop</h3>
       <small data-i18n="phone.leave_hint"></small>
@@ -466,6 +480,19 @@
     <div class="actions">
       <button value="close" id="place-cancel" data-i18n="wiz.cancel">Cancel</button>
       <button type="button" class="primary" id="pf-save" data-i18n="wiz.save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Phone mode, with the test data switch on: after Shabbat, once -->
+<dialog id="phone-test-ready">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head"><h2 data-i18n="test.ready_title">Shabbat's sound data is ready</h2></div>
+    <p id="phone-test-ready-text"></p>
+    <p class="muted" data-i18n="test.ready_private"></p>
+    <div class="actions">
+      <button value="close" data-i18n="connect.later">Not now</button>
+      <button type="button" class="primary" id="phone-test-ready-yes" data-i18n="test.save">Save the file</button>
     </div>
   </form>
 </dialog>

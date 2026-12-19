@@ -57,14 +57,16 @@ def synth_building(duration, seed=5, extra=None, anchor_db=35.0):
     return pl
 
 
-def run(phone, clock, pl, seed=5, start=0.0, until=None, base=T0):
+def run(phone, clock, pl, seed=5, start=0.0, until=None, base=T0, fresh=False):
+    """fresh: the first chunk starts a new audio session (a jump in time, as after a reload)."""
     for t, x in synth.render(pl, seed=seed):
         if t < start:
             continue
         if until is not None and t >= until:
             break
         clock.set(base + t + 1)
-        phone.push(x.tobytes(), base + t, False)
+        phone.push(x.tobytes(), base + t, fresh)
+        fresh = False
         phone.tick()
 
 
@@ -516,3 +518,57 @@ def test_each_setup_screen_changes_only_its_own_part():
 def test_the_form_refuses_what_cannot_run(form, why):
     with pytest.raises(ValueError, match=why):
         form_config("", form)
+
+
+TEST_DATA = (WITH_CALENDAR.replace("enabled: true", "enabled: true\n  latitude: 31.77\n  longitude: 35.21")
+             + "phone:\n  feature_log: shabbat\n")
+
+
+def test_test_data_switch_writes_the_phone_section():
+    on = form_config(BUILDING, {"test_data": True})
+    assert yaml.safe_load(on)["phone"] == {"feature_log": "shabbat"}
+    assert "Other building" in on  # the rest is kept
+    off = form_config(on, {"test_data": False})
+    assert "phone" not in yaml.safe_load(off)
+
+
+def test_test_data_keeps_one_shabbat_and_stops_at_the_cap(tmp_path):
+    """feature_log: shabbat keeps the band features of the elevator window only; the next
+    Shabbat replaces them; at the size cap it stops. Its file has no name or coordinates."""
+    pl = synth_building(300)
+    clock = ManualClock(T0)
+    phone = Phone(TEST_DATA, str(tmp_path), SR, clock)
+    feats = tmp_path / "features"
+    run(phone, clock, pl)  # Friday morning, before the window: nothing kept
+    phone.save()
+    assert not list(feats.glob("*.npz")) and phone.export_file("test_data") is None
+
+    cal = phone.svc.calendar
+    first = cal.next_span(T0)
+    run(phone, clock, pl, base=first.window_start + 60, fresh=True)
+    phone.save()
+    kept = sorted(feats.glob("*.npz"))
+    assert kept and phone.feature_log.span()["window_start"] == first.window_start
+    td = phone.state()["phone"]["test_data"]
+    assert td["segments"] == len(kept) and td["bytes"] > 0 and not td["full"]
+
+    z = zipfile.ZipFile(io.BytesIO(phone.export_file("test_data")))
+    names = z.namelist()
+    assert any(n.startswith("features/") for n in names) and "events.jsonl" in names
+    cfg = yaml.safe_load(z.read("config.yaml"))
+    assert "latitude" not in cfg["calendar"] and "name" not in cfg["building"]
+    assert json.loads(z.read("info.json"))["shabbat"]["window_start"] == first.window_start
+
+    nxt = cal.next_span(first.window_end + 1)  # a week later: the old Shabbat goes
+    run(phone, clock, pl, base=nxt.window_start + 60, until=120, fresh=True)
+    phone.save()
+    assert not set(kept) & set(feats.glob("*.npz")) and list(feats.glob("*.npz"))
+    assert phone.feature_log.span()["window_start"] == nxt.window_start
+
+    phone.feature_log.max_bytes = 1  # the cap: nothing more is kept once it is reached
+    phone.save()
+    assert phone.feature_log.full
+    before = sorted(feats.glob("*.npz"))
+    run(phone, clock, pl, base=nxt.window_start + 1000, until=120, fresh=True)
+    phone.save()
+    assert sorted(feats.glob("*.npz")) == before and phone.state()["phone"]["test_data"]["full"]

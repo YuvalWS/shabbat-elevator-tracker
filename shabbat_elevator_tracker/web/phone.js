@@ -13,6 +13,9 @@ import { InstallDialog, learning, MainCards, PlaceDialog, Welcome, Wizard } from
 
 const CONFIG_KEY = "phone.config";
 const BACKUP_ASKED_KEY = "phone.backupAsked"; // the learned sound (its time) a backup was offered for
+const TEST_ASKED_KEY = "phone.testDataAsked"; // the Shabbat (window start) its test data was offered for
+// The "test data" switch (feature_log: shabbat): band features of the last Shabbat, never audio.
+const TEST_FILE = { kind: "test_data", name: () => `elevator-test-data-${today()}.zip`, mime: "application/zip" };
 const BACKUP_SKIP_KEY = "phone.backupSkip"; // an imported file: it is a backup already
 const WORKER_SILENCE_MS = 30000; // the worker posts its state at least every 10 s
 const AUDIO_SILENCE_MS = 20000;
@@ -530,6 +533,20 @@ class PhonePanel {
     $("phone-import-skip").addEventListener("click", () => { this.importing = true; lsSet(CONFIG_KEY, START_CONFIG); reloadClean(); });
     imp.addEventListener("close", () => { if (!this.importing) leavePhoneMode(); });
 
+    // test data: the switch, its file, and ?testdata=1 in a link (turns the switch on once)
+    this.wantTestData = new URLSearchParams(location.search).get("testdata") === "1";
+    $("phone-test-data").addEventListener("change", (e) => this._setTestData(e.target.checked));
+    $("phone-test-save").addEventListener("click", (e) => this._run(e.target, () => this._export(TEST_FILE)));
+    $("phone-test-ready-yes").addEventListener("click", async () => {
+      $("phone-test-ready").close();
+      try {
+        await this._export(TEST_FILE);
+      } catch (e) {
+        this.open("status");
+        this.setMessage(String(e && e.message || e), "bad");
+      }
+    });
+
     $("phone-backup-yes").addEventListener("click", async () => {
       $("phone-backup").close();
       try {
@@ -539,6 +556,57 @@ class PhonePanel {
         this.setMessage(String(e && e.message || e), "bad");
       }
     });
+  }
+
+  /** The test data switch: written to the config (phone.feature_log), then the tracker restarts. */
+  async _setTestData(on) {
+    this.testBusy = true;
+    this.update();
+    try {
+      const a = this.api;
+      const r = await a._call({ type: "form_config", text: a.config || "", form: { test_data: on } }, null, 90000);
+      if (!r.ok) throw new Error(r.error && r.error.message || r.error);
+      await a.saveConfig(r.text);
+    } catch (e) {
+      this.setMessage(String(e && e.message || e), "bad");
+    } finally {
+      this.testBusy = false;
+      this.update();
+    }
+  }
+
+  /** ?testdata=1 in the link: once the tracker runs, turn the switch on (once), and take it out
+   *  of the address. */
+  _maybeTestDataFromLink() {
+    const a = this.api, ph = a.lastState && a.lastState.phone;
+    if (!this.wantTestData || a.engine.phase !== "ready" || !ph || this.testBusy) return;
+    this.wantTestData = false;
+    const u = new URL(location.href);
+    u.searchParams.delete("testdata");
+    history.replaceState(null, "", u.toString());
+    if (ph.feature_log !== "shabbat") this._setTestData(true);
+  }
+
+  /** How much test data is kept: hours (from the 10-minute segments) and MB. */
+  _testFacts(td) {
+    const h = td && td.first != null ? (td.last - td.first + 600) / 3600 : 0;
+    return { hours: (Math.round(h * 10) / 10).toLocaleString(document.documentElement.lang || undefined), mb: Math.max(1, Math.round((td ? td.bytes : 0) / 1e6)) };
+  }
+
+  /** Once per Shabbat, when it is over (after havdalah and the elevator window): offer to save
+   *  that Shabbat's test data. Nothing is ever sent by itself. */
+  _maybeAskTestData() {
+    const s = this.api.lastState, td = s && s.phone && s.phone.test_data;
+    if (!td || !td.segments || !td.span) return;
+    const sp = td.span;
+    if (Date.now() / 1000 < Math.max(sp.window_end, sp.end)) return;
+    const cal = s.calendar;
+    if (cal && cal.enabled && cal.now && (cal.now.in_elevator_window || cal.now.issur_melacha)) return;
+    const stamp = String(sp.window_start);
+    if (lsGet(TEST_ASKED_KEY) === stamp || document.querySelector("dialog[open]")) return;
+    lsSet(TEST_ASKED_KEY, stamp);
+    $("phone-test-ready-text").textContent = this.t("test.ready_text", this._testFacts(td));
+    $("phone-test-ready").showModal();
   }
 
   /** Once per learned sound, after the Shabbat it was learned (or re-checked) in: offer a backup,
@@ -697,6 +765,7 @@ class PhonePanel {
     const warn = a.unpluggedWarning();
     if (warn) $("phone-battery-text").textContent = t("phone.battery_warning", { level: Math.round(a.battery.level * 100) });
     $("phone-battery").hidden = !warn;
+    this._maybeAskTestData();
     this._maybeAskBackup();
     this.cards.update();
     this.welcome.maybe();
@@ -710,6 +779,7 @@ class PhonePanel {
       $("phone-mic-retry").hidden = why === "none";
     }
     $("phone-mic").hidden = !micOff;
+    this._maybeTestDataFromLink();
     if (!this.dlg.open) return;
 
     const s = a.lastState, ph = s && s.phone;
@@ -794,6 +864,19 @@ class PhonePanel {
 
     // install
     $("phone-sec-install").hidden = isStandalone();
+
+    // test data: the switch, what is kept, and ?testdata=1 (once the tracker runs)
+    const tdOn = !!ph && ph.feature_log === "shabbat";
+    const sw = $("phone-test-data");
+    if (!this.testBusy) sw.checked = tdOn;
+    sw.disabled = !ready || !!this.testBusy;
+    const td = ph && ph.test_data;
+    let tdText = "";
+    if (tdOn && td && td.segments) tdText = t(td.full ? "test.status_full" : "test.status", this._testFacts(td));
+    else if (tdOn) tdText = t("test.status_none");
+    $("phone-test-status").textContent = tdText;
+    $("phone-test-status").hidden = !tdText;
+    $("phone-test-save").disabled = !(td && td.segments);
   }
 }
 

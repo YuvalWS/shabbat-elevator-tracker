@@ -236,6 +236,14 @@ Settings never travel in the URL: only `?phone=1` and `?api=` do.
 - with `phone.feature_log: spectra` the phone also keeps the band levels it computed: 100 Hz
   bands up to 4 kHz, ten per second, for the last `feature_log_hours` (36 by default). That is
   enough to re-run the analysis, though not to play anything back;
+- **Keep Shabbat's sound data for testing** (📱 → *Advanced*, or a link with `&testdata=1`, e.g.
+  `https://yuvalws.github.io/shabbat-elevator-tracker/?phone=1&testdata=1`, which sets it up
+  for whoever opens it) keeps the same band levels, but only while the Shabbat elevator runs.
+  Each Shabbat replaces the previous one, and it stops at 150 MB. It is never sent: after
+  Shabbat the phone offers, once, to save the file (`elevator-test-data-<date>.zip`: the band
+  levels, the learning reports and the event log, with the config minus the building's name
+  and coordinates). Speech cannot be heard from it, which makes it a way to collect test data
+  from other homes without recordings;
 - the full backup has all of it plus the event log. On the PC:
   `python -m shabbat_elevator_tracker calibrate --features elevator-backup-<date>.zip`
   analyses it like recordings (the zip's config is used unless `--config` is given).

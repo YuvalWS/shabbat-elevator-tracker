@@ -479,5 +479,15 @@
  "wiz.names_hint": "Type them all, separated by commas. A run of numbers can be written 1-8. For example: P1, G, 1-8.",
  "wiz.relevant": "Only the floors the elevator goes to are needed: leave out floors it never reaches.",
  "wiz.route.evenodd_up": "Two rounds: even floors, then odd floors (going up)",
- "wiz.route.evenodd_down": "Two rounds: even floors, then odd floors (going down)"
+ "wiz.route.evenodd_down": "Two rounds: even floors, then odd floors (going down)",
+ "phone.advanced": "Advanced",
+ "test.toggle": "Keep Shabbat's sound data for testing",
+ "test.disclaimer": "It keeps only how loud each pitch range is, ten times a second, while the Shabbat elevator runs. It is not a recording: speech cannot be heard from it. It stays on this phone and is never sent by itself; after Shabbat you can save the file and decide whether to share it. Each Shabbat replaces the previous one, and it takes at most 150 MB.",
+ "test.status": "Kept from the last Shabbat: {hours} hours, {mb} MB.",
+ "test.status_full": "Kept from the last Shabbat: {hours} hours, {mb} MB. The 150 MB limit was reached, so the rest of that Shabbat was not kept.",
+ "test.status_none": "Nothing kept yet: it starts when the next Shabbat elevator does.",
+ "test.save": "Save the file",
+ "test.ready_title": "Shabbat's sound data is ready",
+ "test.ready_text": "This phone kept this Shabbat's sound data for testing: {hours} hours, {mb} MB. Save the file to share it, if you want to help improve the tracker.",
+ "test.ready_private": "It is not a recording and holds no speech. Nothing is sent by itself: the file goes only where you send it."
 }
