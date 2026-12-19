@@ -54,7 +54,12 @@ Judge the **latest complete** entry of `weeks` (`elevator_window.complete: true`
 - `on_phase_candidates_not_accepted` is 3 or more (the right sound at the right time, rejected).
 - `timing_error_s.spread` is over 2 or `max_abs` over 8.
 - `misses_in_a_row_max` is 3 or more, or `misses_with_a_loud_sound_nearby` is above 0.
-- `minutes_not_locked` is over 120, or has grown by more than half since the week before.
+- `minutes_not_locked` **without the expected-off pauses** is over 120, or has grown by more than half since the week before.
+  The report's figure counts every minute the engine was not `locked`, including the planned overnight pause
+  (`pauses_expected_off`, about 3 hours, so a normal Shabbat shows about 180 to 200). Fetch the report with
+  `detail=1` and subtract the time of each `paused` stretch in `detail_last_window.states` that matches a
+  `pauses` entry with `expected_off: true` (from the `paused` transition to the next `locked`). For the week
+  before, where there is no detail, subtract about 180 minutes per expected-off pause. Say which figure you used.
 - `restarts` is above 0 inside the window, `stream_lost_times` is above 0, or `now.starts_in_14_days` is above 3.
 - `disk.free_percent` is under 20, or `disk.clips_mb` is over 350 (the service keeps clips under its own cap, `diagnostics.clip_max_mb`, and stops writing them below 8 % free).
 - `logs.dropped_as_unsafe` is above 0 (a log line was held back; not an error, but say so), or
