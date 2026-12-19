@@ -323,6 +323,13 @@ async function pageChecks(chrome, origin, work) {
   await tab.evaluate("window.__api.panel.open('status'); document.getElementById('phone-test-data').click()");
   await step("the switch turns it off again", () => tab.waitFor(
     "window.__api.lastState.phone.feature_log === 'off' && !/feature_log/.test(window.__api.config)", 120000, "the switch off"));
+  await tab.evaluate("location.reload()");
+  await step("after turning it off, a reload does not turn it on again", async () => {
+    await tab.waitFor("window.__api && window.__api.engine.phase === 'ready' && window.__api.lastState && window.__api.lastState.phone", 240000, "the reload");
+    await new Promise((r) => setTimeout(r, 5000));
+    const g = await tab.evaluate("({ url: location.search, fl: window.__api.lastState.phone.feature_log })");
+    return { ok: g.fl === "off" && !/testdata/.test(g.url), detail: JSON.stringify(g) };
+  });
   await reset(tab, origin);
 
   // the dev build beside it (/dev/): the same origin, its own storage
