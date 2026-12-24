@@ -217,5 +217,6 @@ async def test_phone_bundle(client):
     assert not any(n.endswith((".yaml", ".wav", ".jsonl")) or "/web/" in n for n in names)
     r2 = await client.get("/phone/tracker.zip", headers={"If-None-Match": r.headers["ETag"]})
     assert r2.status == 304
-    for f in ("phone.js", "phone-worker.js", "phone-worklet.js", "phone-sw.js"):
+    for f in ("phone.js", "phone-worker.js", "phone-worklet.js", "phone-sw.js",
+              "phone-raw.js", "phone-raw-worker.js", "phone-raw-format.js"):
         assert (await client.get("/" + f)).status == 200, f

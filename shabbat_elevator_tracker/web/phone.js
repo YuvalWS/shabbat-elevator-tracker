@@ -9,6 +9,7 @@
 // ?phone=1&import=1 starts from a file instead. The panel (#phone in index.html) and the header
 // chip (#btn-phone) are driven from here.
 
+import { forgetRawRecording, RawRecorder } from "./phone-raw.js";
 import { InstallDialog, learning, MainCards, PlaceDialog, Welcome, Wizard } from "./phone-setup.js";
 
 const CONFIG_KEY = "phone.config";
@@ -91,6 +92,7 @@ export class LocalApiClient {
     this.source = null;
     this.node = null;
     this.config = lsGet(CONFIG_KEY);
+    this.raw = new RawRecorder(this, t);
     this.panel = new PhonePanel(this);
   }
 
@@ -147,10 +149,11 @@ export class LocalApiClient {
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         this.send("save");
+        this.raw.closeFile();
         this._pause();
       } else this._resume();
     });
-    window.addEventListener("pagehide", () => this.send("save"));
+    window.addEventListener("pagehide", () => { this.send("save"); this.raw.closeFile(); });
   }
 
   stop() {
@@ -238,6 +241,8 @@ export class LocalApiClient {
         this.source = this.ctx.createMediaStreamSource(this.stream);
         const tr = this.stream.getAudioTracks()[0];
         const s = tr.getSettings ? tr.getSettings() : {};
+        const { deviceId, groupId, ...settings } = s; // (for a raw recording's notes, without the ids)
+        this.micSettings = settings;
         // the phone's own processing squashes a buzz: say if it stayed on
         const on = ["autoGainControl", "noiseSuppression", "echoCancellation"].filter((k) => s[k] === true);
         this.mic = { state: "on", detail: on.join(", ") };
@@ -256,6 +261,7 @@ export class LocalApiClient {
     this.node.port.onmessage = (ev) => {
       this.lastChunkAt = Date.now();
       const d = ev.data;
+      this.raw.push(d, this.ctx.sampleRate); // first: the tracker takes the buffer
       if (this.worker) this.worker.postMessage({ type: "audio", ...d }, [d.pcm.buffer]);
     };
     this.source.connect(this.node);
@@ -424,14 +430,14 @@ async function micRefusal(e) {
 
 /** A download to the phone's Downloads folder. (Not the share sheet: Chrome on Android shares
  * only some file types, .txt and media but not .zip, .json or .yaml, though canShare() says yes.) */
-function saveFile(name, data, mime) {
+function saveFile(name, data, mime, keepMs = 1000) {
   const file = new File([data], name, { type: mime });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(file);
   a.download = name;
   document.body.append(a);
   a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, keepMs);
 }
 
 /** Start again (the tracker reads its files anew), without the one-time ?import=1. */
@@ -449,6 +455,7 @@ function registerServiceWorker() {
 
 export async function leavePhoneMode() {
   lsSet("set.phone", null);
+  forgetRawRecording();
   if ("serviceWorker" in navigator) {
     for (const r of await navigator.serviceWorker.getRegistrations()) {
       if (r.active && r.active.scriptURL.endsWith("/phone-sw.js")) await r.unregister();
@@ -546,6 +553,10 @@ class PhonePanel {
         this.setMessage(String(e && e.message || e), "bad");
       }
     });
+
+    // the raw recording (hidden, see phone-raw.js); big files: the download needs its address longer
+    api.raw.wire((btn, fn) => this._run(btn, fn), (name, blob, mime) => saveFile(name, blob, mime, 10 * 60000),
+      (text, cls) => this.setMessage(text, cls));
 
     $("phone-backup-yes").addEventListener("click", async () => {
       $("phone-backup").close();
@@ -749,6 +760,7 @@ class PhonePanel {
     if (a.mic.state === "blocked" || a.mic.state === "lost") return { text: t("phone.chip.mic_off"), cls: "bad" };
     if (a.ctx && a.ctx.state !== "running") return { text: t("phone.chip.tap"), cls: "warn" };
     if (a.unplugged()) return { text: t("phone.chip.unplugged"), cls: "warn" };
+    if (a.raw.on) return a.raw.failing ? { text: t("raw.chip_failing"), cls: "warn" } : { text: t("raw.chip"), cls: "rec" };
     if (!ph) return { text: t("phone.chip.starting"), cls: "" };
     const l = learning(s);
     if (l && l.inWindow) return { text: t("phone.chip.learning", { n: l.n, m: l.m }), cls: "" };
@@ -877,6 +889,7 @@ class PhonePanel {
     $("phone-test-status").textContent = tdText;
     $("phone-test-status").hidden = !tdText;
     $("phone-test-save").disabled = !(td && td.segments);
+    a.raw.update();
   }
 }
 

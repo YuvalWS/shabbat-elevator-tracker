@@ -489,5 +489,22 @@
  "test.save": "Enregistrer le fichier",
  "test.ready_title": "Les données sonores du Chabbat sont prêtes",
  "test.ready_text": "Ce téléphone a gardé les données sonores de ce Chabbat pour les tests : {hours} heures, {mb} Mo. Enregistrez le fichier pour le partager, si vous voulez aider à améliorer le suivi.",
- "test.ready_private": "Ce n'est pas un enregistrement et il ne contient aucune parole. Rien n'est envoyé seul : le fichier ne va que là où vous l'envoyez."
+ "test.ready_private": "Ce n'est pas un enregistrement et il ne contient aucune parole. Rien n'est envoyé seul : le fichier ne va que là où vous l'envoyez.",
+ "raw.title": "Enregistrement brut",
+ "raw.disclaimer": "Pour tester le suivi dans un autre immeuble. Il enregistre tout ce que le micro entend, conversations comprises, exactement comme le suivi le reçoit. Il continue après un rechargement, ne gêne pas le fonctionnement normal de l'écran et reste sur ce téléphone jusqu'à ce que vous le supprimiez. Rien n'est envoyé seul.",
+ "raw.start": "Démarrer l'enregistrement",
+ "raw.stop": "Arrêter l'enregistrement",
+ "raw.save": "Sauvegarder l'enregistrement",
+ "raw.delete": "Supprimer l'enregistrement",
+ "raw.confirm": "Tout ce que le micro entend sera enregistré, conversations comprises, jusqu'à ce que vous l'arrêtiez : au plus {hours} heures, environ {gb} Go. Assurez-vous que tout le monde dans le logement est d'accord. Démarrer ?",
+ "raw.delete_confirm": "Supprimer l'enregistrement brut de ce téléphone ? C'est irréversible. Si vous l'avez sauvegardé, vérifiez d'abord que le téléchargement est terminé.",
+ "raw.status": "Gardé : {time} heures ({n} fichiers, {mb} Mo).",
+ "raw.status_none": "Rien n'est encore enregistré.",
+ "raw.space": "Il reste de la place pour environ {hours} heures.",
+ "raw.full": "L'enregistrement s'est arrêté : le téléphone n'a presque plus d'espace. Ce qui a été enregistré est gardé.",
+ "raw.error": "L'écriture de l'enregistrement a échoué, nouvel essai : {detail}.",
+ "raw.unsupported": "Ce navigateur ne peut pas garder d'enregistrement brut.",
+ "raw.saved": "Enregistrement dans Téléchargements : {name}. Ne le supprimez ici qu'une fois le téléchargement terminé.",
+ "raw.chip": "Enregistre",
+ "raw.chip_failing": "Échec d'enregistrement"
 }

@@ -489,5 +489,22 @@
  "test.save": "Save the file",
  "test.ready_title": "Shabbat's sound data is ready",
  "test.ready_text": "This phone kept this Shabbat's sound data for testing: {hours} hours, {mb} MB. Save the file to share it, if you want to help improve the tracker.",
- "test.ready_private": "It is not a recording and holds no speech. Nothing is sent by itself: the file goes only where you send it."
+ "test.ready_private": "It is not a recording and holds no speech. Nothing is sent by itself: the file goes only where you send it.",
+ "raw.title": "Raw recording",
+ "raw.disclaimer": "For testing the tracker on another building. It records everything the microphone hears, conversations included, exactly as the tracker gets it. It goes on after a reload, the screen keeps working as usual, and the recording stays on this phone until you delete it. Nothing is sent by itself.",
+ "raw.start": "Start recording",
+ "raw.stop": "Stop recording",
+ "raw.save": "Save the recording",
+ "raw.delete": "Delete the recording",
+ "raw.confirm": "This records everything the microphone hears, conversations included, until you stop it: at most {hours} hours, about {gb} GB. Make sure everyone in the home agrees. Start?",
+ "raw.delete_confirm": "Delete the raw recording from this phone? This cannot be undone. If you saved it, check first that the download finished.",
+ "raw.status": "Kept: {time} hours ({n} files, {mb} MB).",
+ "raw.status_none": "Nothing recorded yet.",
+ "raw.space": "Room for about {hours} more hours.",
+ "raw.full": "The recording stopped: the phone is almost out of storage. What was recorded is kept.",
+ "raw.error": "Writing the recording failed, trying again: {detail}.",
+ "raw.unsupported": "This browser cannot keep a raw recording.",
+ "raw.saved": "Saving to Downloads: {name}. Delete the recording here only after the download finishes.",
+ "raw.chip": "Recording",
+ "raw.chip_failing": "Recording failed"
 }
