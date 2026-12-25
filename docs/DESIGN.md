@@ -1165,6 +1165,16 @@ runs everything; nothing is sent out.
   config without `building.name` and the coordinates. After the span (havdalah and the window's
   end) the page offers the file once per span (`phone.testDataAsked`). Nothing is sent. The `phone:` section (learning timing, minimum cycle, feature log) is
   read only by the phone and removed before the config is validated.
+- **Raw recording** (`web/phone-raw.js`, shown only after a link with `?rawaudio=1`, started by
+  hand after a consent question): the only audio the phone ever keeps, for tests on other
+  buildings. `phone.js` copies each worklet chunk to `phone-raw-worker.js`, apart from the Python
+  worker, which writes OPFS files (`raw/`, `raw-dev/` in the dev build) through sync access
+  handles. The names and format are the server recorder's (`<epoch_ms>.wav`, 16-bit mono), so
+  `replay` and `calibrate` read them. A new file every 10 minutes and at every new worklet session;
+  header and data flushed every 5 s; at start a file whose header disagrees with its size is
+  repaired. A failed write closes the file and tries a new one 10 s later; under 300 MB of quota
+  it stops. `localStorage phone.raw` holds the stop time (30 h), so a reload goes on recording.
+  The export is stored (uncompressed) zips of at most 1 GB, Blobs over the files on the disk.
 - **Anchor among noise:** in a flat (TV, talking) two unrelated sounds often sit a cycle apart
   by chance, and the old "another sound 1-2 cycles away (+-5 s)" test let them in: a phone test
   through PC speakers found 13 "anchors" in an hour of a 404 s cycle, min similarity 0.40.

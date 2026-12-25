@@ -314,6 +314,17 @@
             <small id="phone-test-status"></small>
           </div>
           <div class="row"><button type="button" id="phone-test-save" data-i18n="test.save">Save the file</button></div>
+          <!-- shown by a link with ?rawaudio=1 (phone-raw.js) -->
+          <div class="field" id="phone-raw" hidden>
+            <h3 class="small-title" data-i18n="raw.title">Raw recording</h3>
+            <small data-i18n="raw.disclaimer"></small>
+            <small id="phone-raw-status" role="status"></small>
+            <div class="row wrap">
+              <button type="button" id="phone-raw-toggle" data-i18n="raw.start">Start recording</button>
+              <button type="button" id="phone-raw-save" data-i18n="raw.save">Save the recording</button>
+              <button type="button" class="danger" id="phone-raw-delete" data-i18n="raw.delete">Delete the recording</button>
+            </div>
+          </div>
         </div>
       </details>
     </section>

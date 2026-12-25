@@ -5,7 +5,8 @@
 //      phone" listens at once on Chrome's fake microphone with nothing set up; the welcome step
 //      then sets the city, the building (wizard) and the home screen, or is skipped; on Shabbat
 //      the screen shows only the learning progress;
-//      "I have a settings file" starts from a file;
+//      "I have a settings file" starts from a file; the raw recording survives a crash of the
+//      page and its zip is read by the tracker's replay code;
 //   2. the engine: tools/phone_smoke.py in a module worker with the same Pyodide the phone
 //      loads, compared with a CPython run of it (see tools/smoke_check.mjs).
 //
@@ -15,7 +16,7 @@
 // Pyodide comes from its CDN, as on a phone; a profile kept in the temp folder caches it.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -329,6 +330,76 @@ async function pageChecks(chrome, origin, work) {
     await new Promise((r) => setTimeout(r, 5000));
     const g = await tab.evaluate("({ url: location.search, fl: window.__api.lastState.phone.feature_log })");
     return { ok: g.fl === "off" && !/testdata/.test(g.url), detail: JSON.stringify(g) };
+  });
+  await reset(tab, origin);
+
+  // the raw recording: hidden without its link, started by hand, and a crash loses only seconds
+  await tab.go(origin + "/?phone=1");
+  await tab.waitFor("document.getElementById('phone-welcome').open", 240000, "the welcome step");
+  await tab.evaluate("document.getElementById('welcome-skip').click(); window.__api.panel.open('status')");
+  check("no raw recording without its link", await tab.evaluate(
+    "document.getElementById('phone-raw').hidden && !window.__api.raw.worker"));
+  await tab.go(origin + "/?phone=1&rawaudio=1");
+  const raw = "window.__api.raw";
+  const opened = async () => {
+    await tab.waitFor(`${LISTENING} && ${raw}.worker && ${raw}.st`, 240000, "the tracker and the recorder");
+    await tab.evaluate("window.confirm = () => true; document.querySelectorAll('dialog[open]').forEach((d) => d.close()); window.__api.panel.open('status')");
+  };
+  await step("a link with rawaudio=1 shows it, and records nothing by itself", async () => {
+    await opened();
+    const g = await tab.evaluate(`({ shown: !document.getElementById('phone-raw').hidden, on: ${raw}.on, files: ${raw}.st.files, url: location.search })`);
+    return { ok: g.shown && !g.on && g.files === 0 && !/rawaudio/.test(g.url), detail: JSON.stringify(g) };
+  });
+  await tab.evaluate("document.getElementById('phone-raw-toggle').click()");
+  await step("Start records, and the header says so", async () => {
+    await tab.waitFor(`${raw}.on && ${raw}.st.seconds > 10`, 60000, "10 seconds recorded");
+    return { ok: await tab.evaluate("document.getElementById('btn-phone').classList.contains('rec')") };
+  });
+  tab.s("Page.crash").catch(() => {}); // never answers: the page is gone
+  await new Promise((r) => setTimeout(r, 2000));
+  await step("after a crash the recording is kept, and goes on by itself", async () => {
+    await tab.go(origin + "/?phone=1");
+    await opened();
+    const kept = await tab.evaluate(`${raw}.st.seconds`);
+    await tab.waitFor(`${raw}.on && ${raw}.st.files >= 2 && ${raw}.st.seconds > ${kept + 5}`, 60000, "a second file");
+    return { ok: kept >= 10, detail: `${kept} s kept` };
+  });
+  const downloads = join(work, "downloads");
+  mkdirSync(downloads);
+  await chrome.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+  await tab.evaluate("document.getElementById('phone-raw-save').click()");
+  await step("Save downloads a zip of WAVs that replay can read", async () => {
+    let name;
+    for (let i = 0; i < 120 && !name; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      name = readdirSync(downloads).find((n) => /^elevator-raw-\d{8}-\d{4}\.zip$/.test(n));
+    }
+    if (!name) throw new Error("no download: " + readdirSync(downloads));
+    const py = spawnSync(PY, ["-c", `
+import sys, zipfile
+from shabbat_elevator_tracker.replay import read_wav, recording_files
+z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; z.extractall(sys.argv[2])
+files = recording_files(sys.argv[2]); assert len(files) >= 2, z.namelist()
+assert any(n.endswith("-info.json") for n in z.namelist())
+end = 0
+for p, t0 in files:
+    sr, data = read_wav(p); assert sr == 16000 and len(data) and abs(data).max() > 0, p
+    assert t0 > end - 0.6, "files overlap"
+    end = t0 + len(data) / sr
+print(len(files), "files")
+`, join(downloads, name), join(work, "raw")], { cwd: root, encoding: "utf8" });
+    return { ok: py.status === 0, detail: (py.stdout + py.stderr).trim() };
+  });
+  await step("recording goes on after Save; Stop and Delete leave nothing", async () => {
+    const n = await tab.evaluate(`${raw}.st.seconds`);
+    await tab.waitFor(`${raw}.on && ${raw}.st.seconds > ${n}`, 30000, "more sound");
+    await tab.evaluate("document.getElementById('phone-raw-toggle').click()");
+    await tab.waitFor(`!${raw}.st.on && !document.getElementById('phone-raw-delete').disabled`, 10000, "the stop");
+    await tab.evaluate("document.getElementById('phone-raw-delete').click()");
+    await tab.waitFor(`${raw}.st.files === 0`, 10000, "the delete");
+    const left = await tab.evaluate(`(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("raw");
+      const n = []; for await (const k of d.keys()) n.push(k); return n; })()`);
+    return { ok: left.length === 0 && await tab.evaluate("localStorage.getItem('phone.raw') === null"), detail: left.join() };
   });
   await reset(tab, origin);
 

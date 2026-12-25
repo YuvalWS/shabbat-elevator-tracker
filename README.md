@@ -226,7 +226,8 @@ page's language, Hebrew included.
 
 Settings never travel in the URL: only `?phone=1` and `?api=` do.
 
-**Tuning without listening to the building.** The phone never keeps audio. For tuning on a PC:
+**Tuning without listening to the building.** The phone never keeps audio (except a raw recording
+someone starts by hand, below). For tuning on a PC:
 
 - every learning attempt keeps its full `calibrate` report (cycle, the buzz's band, level,
   duration, similarity, route fit; the last 20 attempts);
@@ -247,6 +248,22 @@ Settings never travel in the URL: only `?phone=1` and `?api=` do.
 - the full backup has all of it plus the event log. On the PC:
   `python -m shabbat_elevator_tracker calibrate --features elevator-backup-<date>.zip`
   analyses it like recordings (the zip's config is used unless `--config` is given).
+
+**A raw recording, for testing on other buildings.** A link with `&rawaudio=1`, e.g.
+`https://yuvalws.github.io/shabbat-elevator-tracker/?phone=1&rawaudio=1`, adds *Raw recording* to
+📱 → *Advanced* (`&rawaudio=0` hides it again). It is real audio, **conversations included**, so it
+never starts by itself, asks first, and the header says "Recording" while it is on; get the
+household's consent. It is the sound exactly as the tracker gets it, which a recorder app does not
+promise (many suppress steady noise, such as a buzz).
+
+- It is written as 10-minute 16 kHz WAVs (about 115 MB an hour), flushed every 5 seconds, by a
+  worker separate from the tracker. A crash or an empty battery loses seconds, not the recording,
+  and after a reload it goes on in a new file.
+- As with all of phone mode, the page must stay in front: in the background Android gives it silence.
+- It stops after 30 hours, or when the phone is almost out of storage, and keeps what it has.
+- *Save the recording* downloads it as zips of up to 1 GB, and works while it records. Unpack them
+  all into one folder on the PC and run `calibrate <folder>` or `replay <folder>`. Then delete it
+  from the phone in the same place.
 
 **A quiet buzz.** A phone inside a flat hears the buzz through the door. Learning looks for the
 cycle in the whole 0.3-4 kHz range and, if nothing repeats there, in the loudest single band; it

@@ -235,6 +235,7 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .phone-chip.ok svg { color: var(--ok); }
 .phone-chip.warn { border-color: var(--warn); color: var(--warn); }
 .phone-chip.bad { border-color: var(--bad); background: var(--bad); color: var(--accent-text); }
+.phone-chip.rec { border-color: var(--bad); color: var(--bad); } /* a raw recording is on */
 [data-tier="xs"] #phone-chip-text { display: none; } /* the icon and its colour say enough there */
 .muted { color: var(--muted); margin: 0; }
 .message.ok { color: var(--ok); }
@@ -246,6 +247,7 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .private-note::before { content: "\1F512\00A0"; } /* a lock */
 .next-note { color: var(--muted); font-size: 0.9em; margin: 0; }
 .phone-sec small { color: var(--muted); }
+.phone-sec small.warn { color: var(--warn); }
 .phone-status { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .phone-status dt { color: var(--muted); }
 .phone-status dd { margin: 0; overflow-wrap: anywhere; }
