@@ -35,6 +35,13 @@ If a request fails, retry once straight away (do not use `sleep`: the sandbox bl
 - **Accuracy:** timing error median, spread and worst case; whether it drifts through the day
   (`sync_errors_s`) and whether the last two Shabbatot differ.
 - **Reliability:** misses, longest run of misses, stream losses, restarts.
+- **Users:** from `clients` in the report (counts are per UTC day: use the Friday and Saturday
+  entries of this Shabbat and of the one before). Give unique clients, page loads, state polls and
+  stream opens, and how they compare with the previous Shabbat and a typical weekday. Say how many
+  look like real people who kept the page open (hundreds of state polls) versus a single look, and
+  name the browser groups only generally (e.g. "Android Chrome", "iOS Safari"). Mention
+  Home Assistant and `curl` clients as non-human. Note that a new rise in users is not a problem by
+  itself: only say so if stream losses or restarts coincide with it.
 - Say plainly if it was a good Shabbat. Do not invent problems.
 
 ## 3. Why did it lose track? (debugging)
@@ -71,7 +78,7 @@ its size cap, so they should be fetched soon. You cannot listen to them yourself
 ## 5. Output
 
 1. First line: `GOOD`, `OK WITH NOTES` or `PROBLEMS`, and the date of the Shabbat.
-2. A small table of the numbers (this Shabbat and the one before).
+2. A small table of the numbers (this Shabbat and the one before), including a users row.
 3. The causes found, most important first, each with the evidence in numbers.
 4. **Proposals**, in two groups:
    - **You can do this yourself now** (small, reversible, with the machine named): for example
