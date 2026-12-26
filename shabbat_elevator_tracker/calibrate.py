@@ -18,6 +18,7 @@ import yaml
 
 from .config import Config, config_from_dict
 from .detector import Detector, similarity
+from .faint import find_cycle, tune, whiten
 from .features import BAND_HZ, FRAME_SECONDS, FeatureExtractor
 from .model import build_timeline
 from .replay import GAP_SECONDS, read_wav, recording_files
@@ -451,11 +452,24 @@ def fit_route(cfg: Config, feat: Features, anchors: list[float], cycle: float,
     }
 
 
+UNSTEADY_STD = 2.0  # s; a cycle that varies more than this is not the elevator
+
+
 def calibrate(directory: str | Path, cfg: Config | None = None, progress: bool = False,
               fit: bool = True, fit_overrides: bool = False) -> dict:
     t_start = time.perf_counter()
     feat = extract(directory, progress)
-    return calibrate_features(feat, cfg, fit=fit, fit_overrides=fit_overrides, t_start=t_start)
+    return calibrate_any(feat, cfg, fit=fit, fit_overrides=fit_overrides, t_start=t_start)
+
+
+def calibrate_any(feat: Features, cfg: Config | None = None, **kw) -> dict:
+    """`calibrate_features`, and when it finds no steady sound, the search for a faint one."""
+    rep = calibrate_features(feat, cfg, **kw)
+    std = rep.get("cycle_std")
+    if "error" not in rep and std is not None and std <= UNSTEADY_STD:
+        return rep
+    faint = calibrate_faint(feat, lag_min=kw.get("lag_min", 90))
+    return rep if "error" in faint else faint
 
 
 def calibrate_features(feat: Features, cfg: Config | None = None, fit: bool = True,
@@ -651,7 +665,58 @@ def calibrate_features(feat: Features, cfg: Config | None = None, fit: bool = Tr
     return report
 
 
+def calibrate_faint(feat: Features, lag_min: float = 90, lag_max: float = 1800) -> dict:
+    """The analysis for a buzz too faint for `calibrate_features`: found by its repetition (see
+    faint.py). The same report keys, plus "method": "faint" and what was tried."""
+    t_start = time.perf_counter()
+    f, tried = find_cycle(feat.times, feat.excess, lag_min, lag_max)
+    rep: dict = {"method": "faint", "files": feat.files, "tried": tried,
+                 "audio_hours": round(len(feat.times) * FRAME_SECONDS / 3600, 2)}
+    if f is None:
+        return rep | {"error": "no sound repeats steadily enough", "runtime_s": round(time.perf_counter() - t_start, 1)}
+    tu = tune(feat.times, feat.excess, f)
+    cycle = round(f.period, 2)
+    keys = ("band_hz", "threshold_db", "release_db", "min_event_seconds", "smooth_seconds", "minus_room", "beeps", "rounds_only")
+    x = whiten(feat.excess) if f.white else feat.excess.astype(np.float32)
+    half = tu["length"] / 2
+    specs = [x[i:j].mean(axis=0) for i, j in (np.searchsorted(feat.times, [t - half, t + half]) for t in f.times) if j > i]
+    mean = np.mean(specs, axis=0)
+    sims = [similarity(s, mean) for s in specs]
+    rep |= {
+        "cycle_seconds": cycle, "cycle_std": round(f.std, 3), "anchor_band_hz": tu["band_hz"],
+        "anchor": {"count": f.hits, "rounds": f.rounds, "median_peak_db": tu["level_db"],
+                   "median_duration_s": tu["length"], "recommended_threshold_db": tu["threshold_db"],
+                   "self_similarity_min": round(float(np.min(sims)), 3),
+                   "times": [round(float(t), 1) for t in f.times]},
+        "found": f.as_dict(), "sure": bool(f.sure),
+        "suggestion": {"elevator": {"cycle_seconds": cycle}, "detector": {k: tu[k] for k in keys}},
+        "runtime_s": round(time.perf_counter() - t_start, 1),
+    }
+    return rep
+
+
+def format_faint(rep: dict) -> str:
+    L = ["Shabbat Elevator Tracker - calibration report (faint sound, found by its repetition)", "",
+         f"Audio: {rep['audio_hours']} h"]
+    if "error" in rep:
+        L.append(f"ERROR: {rep['error']}")
+    else:
+        a, d = rep["anchor"], rep["suggestion"]["detector"]
+        L += [f"Cycle: {rep['cycle_seconds']} s (std {rep['cycle_std']} s)",
+              f"Sound: {d['band_hz'][0]}-{d['band_hz'][1]} Hz, heard in {a['count']} of {a['rounds']} rounds, "
+              f"+{a['median_peak_db']} dB, {a['median_duration_s']} s long"
+              + (", over the rest of the room" if d["minus_room"] else ""),
+              f"Threshold {d['threshold_db']} dB, averaged over {d['smooth_seconds']} s"]
+    L.append("Tried:")
+    for t in rep["tried"]:
+        L.append(f"  last {t['window_h']} h: {t['period']} s at {t['band_hz']} Hz, heard {t['hits']}/{t['rounds']}, "
+                 f"strength {t['z']}, spread {t['std']} s, short repeat {t['short_repeat']}{'  OK' if t['ok'] else ''}")
+    return "\n".join(L + ["", f"Runtime {rep.get('runtime_s')} s"])
+
+
 def format_report(rep: dict, tz: str) -> str:
+    if rep.get("method") == "faint":
+        return format_faint(rep)
     z = ZoneInfo(tz)
 
     def loc(t: float) -> str:

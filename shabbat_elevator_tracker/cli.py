@@ -111,7 +111,7 @@ def _phone_export(path: str, want_config: bool):
 
 
 def cmd_calibrate(args) -> int:
-    from .calibrate import calibrate, calibrate_features, format_report, write_suggestion
+    from .calibrate import calibrate, calibrate_any, format_report, write_suggestion
 
     if args.features:
         # a phone's tuning data: band features instead of recordings (no audio involved)
@@ -124,8 +124,8 @@ def cmd_calibrate(args) -> int:
         except (FileNotFoundError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-        rep = calibrate_features(feat, cfg, fit=not args.no_fit, fit_overrides=args.fit_dwell_overrides,
-                                 lag_min=args.min_cycle_seconds)
+        rep = calibrate_any(feat, cfg, fit=not args.no_fit, fit_overrides=args.fit_dwell_overrides,
+                            lag_min=args.min_cycle_seconds)
     else:
         cfg = _load(args)
         rep = calibrate(args.directory, cfg, progress=not args.quiet, fit=not args.no_fit,

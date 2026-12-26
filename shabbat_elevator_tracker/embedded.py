@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 import yaml
 
-from .calibrate import Features, calibrate_features, format_report
+from .calibrate import Features, calibrate_faint, calibrate_features, format_report
 from .clock import Clock, RealClock
 from .config import DEFAULTS, Config, _deep_merge, config_from_dict
 from .features import BAND_HZ
@@ -44,8 +44,9 @@ from .store import StateStore
 log = logging.getLogger(__name__)
 
 LEARN_MAX_HZ = 4000.0  # features kept for learning (calibrate looks for the buzz below 4 kHz)
-LEARN_KEEP_SECONDS = 4 * 3600  # rolling window of features (about 3 MB per hour)
+LEARN_KEEP_SECONDS = 8 * 3600  # rolling window of features (about 3 MB per hour)
 LEARNED_FILE = "learned.json"
+LOUD_KEEP_SECONDS = 4 * 3600  # the search for loud buzzes looks at the last of it
 REPORTS_KEPT = 20
 FEATURE_SEGMENT_SECONDS = 600
 FEATURE_SCALE = 4.0  # stored as uint8 quarter-dB steps (excess is clipped to 0..40 dB)
@@ -200,6 +201,8 @@ def accept(rep: dict) -> tuple[bool, str]:
     if rep.get("error"):
         return False, rep["error"]
     a = rep.get("anchor") or {}
+    if rep.get("method") == "faint":
+        return True, "ok"  # it reports a cycle only after its own checks, round by round
     if a.get("count", 0) < ACCEPT_MIN_ANCHORS:
         return False, f"only {a.get('count', 0)} sounds on the cycle (need {ACCEPT_MIN_ANCHORS})"
     std = rep.get("cycle_std")
@@ -447,7 +450,8 @@ def form_config(text: str, form: dict | str) -> str:
 
 
 # what a learned-sound file may set (learned_overrides writes these and nothing else)
-LEARNED_KEYS = {"elevator": {"cycle_seconds", "travel"}, "detector": {"band_hz", "threshold_db", "release_db"}}
+LEARNED_KEYS = {"elevator": {"cycle_seconds", "travel"}, "detector": {"band_hz", "threshold_db", "release_db", "smooth_seconds",
+                                                                         "minus_room", "beeps", "rounds_only", "min_event_seconds"}}
 
 
 def check_learned(text: str, sample_rate: int = 16000) -> dict:
@@ -548,12 +552,39 @@ def learned_overrides(rep: dict) -> dict:
     s = rep["suggestion"]
     d = s["detector"]
     out = {"elevator": {"cycle_seconds": s["elevator"]["cycle_seconds"]},
-           "detector": {"band_hz": d["band_hz"], "threshold_db": d["threshold_db"],
-                        "release_db": d["release_db"]}}
+           "detector": {k: d[k] for k in ("band_hz", "threshold_db", "release_db", "smooth_seconds",
+                                          "minus_room", "beeps", "rounds_only", "min_event_seconds") if k in d}}
     rf = rep.get("route_fit") or {}
     if rf.get("matched_floors", 0) >= 3 and (rf.get("rms_residual") or 99) <= 3.0 and "travel" in s["elevator"]:
         out["elevator"]["travel"] = s["elevator"]["travel"]
     return out
+
+
+def analyse(feat: Features, cfg: Config, fit: bool, lag_min: int) -> tuple[dict, bool, str]:
+    """(report, accepted, why): loud buzzes first, then a faint one by its repetition alone."""
+    i = int(np.searchsorted(feat.times, feat.times[-1] - LOUD_KEEP_SECONDS))
+    recent = Features(feat.sr, feat.times[i:], feat.excess[i:], feat.files)
+    rep = calibrate_features(recent, cfg, fit=fit, lag_min=lag_min, min_anchors=ACCEPT_MIN_ANCHORS)
+    ok, why = accept(rep)
+    if ok:
+        return rep, ok, why
+    faint = calibrate_faint(feat, lag_min=lag_min)
+    ok2, why2 = accept(faint)
+    if ok2:
+        return faint, ok2, why2
+    rep["faint"] = faint
+    return rep, ok, why
+
+
+def confirmed(rep: dict, before: float | None) -> tuple[bool, float | None, str]:
+    """A faint sound that only just passed must be found again by the next attempt.
+    Returns (use it now, the cycle to look for next time, why not)."""
+    if rep.get("method") != "faint" or rep.get("sure"):
+        return True, None, "ok"
+    c = float(rep["cycle_seconds"])
+    if before is not None and abs(c - before) <= max(1.0, 0.003 * c):
+        return True, None, "ok"
+    return False, c, f"a faint sound every {c:g} s; checking it again with more audio"
 
 
 def summary(rep: dict) -> dict:
@@ -596,6 +627,9 @@ class FeatureBuffer:
             return None
         t = np.concatenate(self._t)
         x = np.concatenate(self._x)
+        first = int(np.searchsorted(t, t[-1] - self.keep))  # add() drops whole blocks only
+        t, x = t[first:], x[first:]
+        self.frames = len(t)
         self._t, self._x = [t], [x]  # compact
         return Features(self.sr, t, x, [])
 
@@ -722,6 +756,7 @@ class Phone:
                                        per_span=mode == "shabbat") if mode != "off" else None)
         self.last_try: float | None = None
         self.last_result: dict | None = None
+        self.maybe: float | None = None  # a faint sound's cycle, waiting for the next attempt to agree
         self.watching = False  # buffering for a re-check (see _recheck_due)
         self.last_recheck: float | None = None
         self._last_hourly = time.time()
@@ -828,12 +863,15 @@ class Phone:
             self.last_result = {"accepted": False, "why": "not enough audio yet", "at": now}
             return self.last_result
         try:
-            rep = calibrate_features(feat, self.cfg, fit=layout_known(self.raw_user), lag_min=int(self.settings["min_cycle_seconds"]),
-                                     min_anchors=ACCEPT_MIN_ANCHORS)
+            rep, ok, why = analyse(feat, self.cfg, layout_known(self.raw_user), int(self.settings["min_cycle_seconds"]))
         except Exception as e:  # noqa: BLE001 - a failed attempt must not stop the tracker
             log.exception("learning failed")
             rep = {"error": f"{type(e).__name__}: {e}"}
-        ok, why = accept(rep)
+            ok, why = accept(rep)
+        if ok:
+            ok, self.maybe, why = confirmed(rep, self.maybe)
+        else:
+            self.maybe = None
         self.last_result = {"accepted": ok, "why": why, "at": now, **summary(rep)}
         self.store.add_event({"type": "learn", **self.last_result})
         self._save_report(rep, ok, why, now)
@@ -866,12 +904,11 @@ class Phone:
         self.last_recheck = now
         feat = self.buffer.features()
         try:
-            rep = calibrate_features(feat, self.cfg, fit=False, lag_min=int(self.settings["min_cycle_seconds"]),
-                                     min_anchors=ACCEPT_MIN_ANCHORS)
+            rep, ok, why = analyse(feat, self.cfg, False, int(self.settings["min_cycle_seconds"]))
         except Exception as e:  # noqa: BLE001 - a failed attempt must not stop the tracker
             log.exception("re-check failed")
             rep = {"error": f"{type(e).__name__}: {e}"}
-        ok, why = accept(rep)
+            ok, why = accept(rep)
         old = float(self.learned["config"]["elevator"]["cycle_seconds"])
         if ok and abs(float(rep["cycle_seconds"]) - old) > max(3.0, RECHECK_CYCLE_TOLERANCE * old):
             ok, why = False, f"a cycle of {rep['cycle_seconds']} s, not the learned {old:g} s"
@@ -996,6 +1033,7 @@ class Phone:
         self.learned = None
         self.last_try = None
         self.last_result = None
+        self.maybe = None
         self.watching = False
         self.buffer.clear()
         self._build()
