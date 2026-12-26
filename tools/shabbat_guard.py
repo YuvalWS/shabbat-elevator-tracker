@@ -1,8 +1,9 @@
-"""Refuse a site deploy from Friday 12:00 to Saturday 23:59 (Israel time).
+"""Refuse a site deploy from Friday 12:00 to Saturday 21:00 (Israel time).
 
 A phone that is the tracker loads the site's files network-first whenever it restarts (Chrome
 closing the tab, the watchdog), so a deploy during Shabbat could change the code under it while
-nobody may touch it. Exit 1 inside that window; FORCE=1 overrides.
+nobody may touch it. In Israel Shabbat is over by 21:00 all year round.
+Exit 1 inside that window; FORCE=1 overrides.
 
     python tools/shabbat_guard.py [--now 2026-12-18T15:00]
 """
@@ -21,7 +22,7 @@ TZ = ZoneInfo(os.environ.get("GUARD_TZ", "Asia/Jerusalem"))
 def blocked(now: dt.datetime) -> bool:
     local = now.astimezone(TZ)
     wd = local.weekday()  # Monday 0 ... Friday 4, Saturday 5
-    return (wd == 4 and local.hour >= 12) or wd == 5
+    return (wd == 4 and local.hour >= 12) or (wd == 5 and local.hour < 21)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("FORCE") == "1":
         print(f"inside the Shabbat window ({now.astimezone(TZ):%a %H:%M}), deploying anyway (force)")
         return 0
-    print(f"not deploying: {now.astimezone(TZ):%a %H:%M} {TZ.key} is inside Friday 12:00 - Saturday 23:59. "
+    print(f"not deploying: {now.astimezone(TZ):%a %H:%M} {TZ.key} is inside Friday 12:00 - Saturday 21:00. "
           "Run again after Shabbat, or with force.")
     return 1
 

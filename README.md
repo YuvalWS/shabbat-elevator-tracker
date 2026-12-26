@@ -307,7 +307,7 @@ out (say during Shabbat) it only shows "server unreachable".
   It is deployed on every push to `main` (or by hand), after the tests. Each push to `dev` also
   deploys a test build beside it, at `https://yuvalws.github.io/shabbat-elevator-tracker/dev/`
   (its footer says *dev build*; on a phone it keeps its own settings, apart from the main
-  site's). Neither is deployed from Friday 12:00 to Saturday night (Israel time; `tools/shabbat_guard.py`), because a
+  site's). Neither is deployed from Friday 12:00 to Saturday 21:00 (Israel time; `tools/shabbat_guard.py`), because a
   phone that restarts during Shabbat loads the site's files again. To enable it: repository
   *Settings → Pages → Source: GitHub Actions*; a custom domain is set there too (not in a
   `CNAME` file). `python tools/build_site.py _site` builds it locally.

@@ -1216,7 +1216,7 @@ runs everything; nothing is sent out.
   The bundle is fetched relative to the page, so the site works from a sub-path.
   `.github/workflows/pages.yml` deploys it on every push to `main` (work is tested on `dev` and
   merged after approval) or by hand, after the tests, and not
-  between Friday 12:00 and Saturday 23:59 Israel time (`tools/shabbat_guard.py`, `force` to
+  between Friday 12:00 and Saturday 21:00 Israel time (`tools/shabbat_guard.py`, `force` to
   override): a phone restarting during Shabbat loads site files network-first.
 - **The dev build** (`/dev/` on the same Pages site): every push to `main` or `dev` builds both
   branches into one artifact (main at the root, `build_site.py --channel dev` under `/dev/`),

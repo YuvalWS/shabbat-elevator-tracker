@@ -282,7 +282,7 @@ docker compose up -d
   ברירת מחדל, לבניין שהטלפון הוא המאזין שלו, או לבחירת שרת כלשהו:
   `https://yuvalws.github.io/shabbat-elevator-tracker/?api=https://<your server>` פותח אותו על השרת
   הזה וזוכר אותו. הוא עולה מ-`main` בכל דחיפה (או ידנית), אחרי הבדיקות, ואף פעם
-  לא משישי 12:00 עד מוצאי שבת (שעון ישראל; `tools/shabbat_guard.py`), כי טלפון שמופעל מחדש בשבת
+  לא משישי 12:00 עד מוצאי שבת 21:00 (שעון ישראל; `tools/shabbat_guard.py`), כי טלפון שמופעל מחדש בשבת
   טוען שוב את קובצי האתר. כדי להפעיל אותו: במאגר *Settings → Pages → Source: GitHub Actions*;
   שם גם מגדירים דומיין משלכם (לא בקובץ `CNAME`). ‏`python tools/build_site.py _site` בונה אותו
   מקומית.

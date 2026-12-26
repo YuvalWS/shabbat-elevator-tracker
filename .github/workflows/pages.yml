@@ -8,14 +8,14 @@
 name: Pages
 
 # A push during Shabbat fails the guard below (the whole site is redeployed, main included):
-# run it by hand after havdalah.
+# run it by hand after Saturday 21:00.
 on:
   push:
     branches: [main, dev]
   workflow_dispatch:
     inputs:
       force:
-        description: "Deploy even between Friday 12:00 and Saturday night (Israel time)"
+        description: "Deploy even between Friday 12:00 and Saturday 21:00 (Israel time)"
         type: boolean
         default: false
 
