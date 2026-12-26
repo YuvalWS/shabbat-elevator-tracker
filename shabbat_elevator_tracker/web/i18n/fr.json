@@ -522,6 +522,7 @@
  "raw.space": "Il reste de la place pour environ {hours} heures.",
  "raw.full": "L'enregistrement s'est arrêté : le téléphone n'a presque plus d'espace. Ce qui a été enregistré est gardé.",
  "raw.error": "L'écriture de l'enregistrement a échoué, nouvel essai : {detail}.",
+ "raw.elsewhere": "Une autre fenêtre ou un autre onglet de cette application enregistre en ce moment. Celui-ci prend le relais si l'autre se ferme ; Arrêter ici arrête aussi l'enregistrement là-bas.",
  "raw.unsupported": "Ce navigateur ne peut pas garder d'enregistrement brut.",
  "raw.saved": "Enregistrement dans Téléchargements : {name}. Ne le supprimez ici qu'une fois le téléchargement terminé.",
  "raw.chip": "Enregistre",

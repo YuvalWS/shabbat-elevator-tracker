@@ -1185,6 +1185,11 @@ runs everything; nothing is sent out.
   header and data flushed every 5 s; at start a file whose header disagrees with its size is
   repaired. A failed write closes the file and tries a new one 10 s later; under 300 MB of quota
   it stops. `localStorage phone.raw` holds the stop time (30 h), so a reload goes on recording.
+  Only one page writes: with the installed app and a browser tab both open, both used to (twice the
+  storage). The worker holds a Web Lock (`raw-recording:<dir>`) while its page hears sound, and lets
+  go in the background, after 10 s without sound, or when it dies; the other page's worker waits in
+  line, says so, and takes over. A `storage` event carries Start and Stop to the other pages, and a
+  stopped worker keeps the lock 1 s more so that none takes over before it knows.
   The export is stored (uncompressed) zips of at most 1 GB, Blobs over the files on the disk.
 - **Anchor among noise:** in a flat (TV, talking) two unrelated sounds often sit a cycle apart
   by chance, and the old "another sound 1-2 cycles away (+-5 s)" test let them in: a phone test

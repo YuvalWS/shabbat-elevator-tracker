@@ -5,6 +5,9 @@
 // A worker of its own, so a tracker that crashes or restarts does not touch the recording. What
 // can be lost is small: a file closes every SEGMENT_SECONDS, an open one is flushed with a
 // correct header every FLUSH_SECONDS, and one cut short is repaired at the next start.
+// The app can be open twice (installed, and in a browser tab), and every page has such a worker: the
+// one that holds a Web Lock writes, the others wait for it. A page keeps the lock only while it
+// hears something, so one in the background or without a microphone does not block the others.
 
 import { crc32, groupFiles, readWavHeader, WAV_HEADER, wavHeader, wholeBytes, zipParts } from "./phone-raw-format.js";
 
@@ -14,6 +17,8 @@ const RETRY_SECONDS = 10; // after a write that failed
 const SPACE_CHECK_MS = 60000;
 const MIN_FREE = 300e6; // stop here: the tracker needs its own storage
 const ZIP_MAX = 1e9;
+const IDLE_MS = 10000; // no sound for this long: let another page record
+const STOP_HOLD_MS = 1000; // after a stop, until the other pages know of it too
 const NAME = /^(\d{12,14})\.wav$/;
 
 let dir = null;
@@ -25,13 +30,17 @@ let full = false;
 let retryAt = 0;
 let free = null;
 let spaceAt = 0;
+let lockName = "";
+let lock = null; // null, or {held, release()}: ours, or waiting for another page to let go
+let heardAt = 0;
+let others = null; // BroadcastChannel: tells the other pages' workers that the files changed
 
 const post = (m) => self.postMessage(m);
 
 function status() {
   const all = [...files.values()].filter((f) => f.bytes > 0);
   post({
-    type: "status", on, error, full, free, files: all.length,
+    type: "status", on, recording: on && !!cur, elsewhere: on && !!lock && !lock.held, error, full, free, files: all.length,
     bytes: all.reduce((n, f) => n + f.bytes, 0),
     seconds: all.reduce((n, f) => n + f.bytes / 2 / f.rate, 0),
   });
@@ -48,11 +57,25 @@ async function checkSpace() {
 
 async function open(name) {
   dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create: true });
-  const found = [];
-  for await (const [n, h] of dir.entries()) if (h.kind === "file" && NAME.test(n)) found.push([n, h]);
+  lockName = `raw-recording:${name}`;
+  others = new BroadcastChannel(lockName);
+  others.onmessage = () => inOrder(async () => { await scan(); status(); });
+  setInterval(() => {
+    if (lock && Date.now() - heardAt > IDLE_MS) inOrder(() => { if (Date.now() - heardAt > IDLE_MS) letGo(); });
+  }, IDLE_MS / 4);
+  await scan();
+  await checkSpace();
+}
+
+/** The files on the disk, which another page may have written or deleted. */
+async function scan() {
+  const found = new Map();
+  for await (const [n, h] of dir.entries()) if (h.kind === "file" && NAME.test(n)) found.set(n, h);
+  for (const n of files.keys()) if (!found.has(n)) files.delete(n);
   for (const [n, fh] of found) {
+    if (files.has(n)) continue;
     let h;
-    try { h = await fh.createSyncAccessHandle(); } catch { continue; } // another tab records into it
+    try { h = await fh.createSyncAccessHandle(); } catch { continue; } // another page records into it
     let empty = false;
     try {
       const b = new Uint8Array(WAV_HEADER);
@@ -71,7 +94,56 @@ async function open(name) {
     } finally { h.close(); }
     if (empty) await dir.removeEntry(n).catch(() => {});
   }
-  await checkSpace();
+}
+
+/** Ask for the lock. Returns once it is ours, or another page has it: then this one waits in line. */
+async function takeLock() {
+  if (!navigator.locks) { lock = { held: true, release() {} }; return; } // an old browser: as if alone
+  const quit = new AbortController();
+  const mine = { held: false, release: () => quit.abort() };
+  lock = mine;
+  const hold = () => {
+    if (lock !== mine) return undefined; // given up meanwhile
+    mine.held = true;
+    return new Promise((done) => { mine.release = done; });
+  };
+  await new Promise((ok, fail) => {
+    navigator.locks.request(lockName, { ifAvailable: true }, (got) => {
+      const held = got ? hold() : undefined;
+      ok();
+      return held;
+    }).catch((e) => { lock = null; fail(e); }); // asked again with the next sound
+  });
+  if (mine.held) return;
+  navigator.locks.request(lockName, { signal: quit.signal }, () => {
+    const held = hold();
+    if (held) inOrder(async () => { await scan(); status(); }); // the other page's files are closed now
+    return held;
+  }).catch((e) => {
+    if (e.name === "AbortError") return;
+    if (lock === mine) lock = null; // asked again with the next sound
+    error = String(e.message || e);
+    status();
+  });
+  status();
+}
+
+/** Close the file and let another page record. */
+function letGo() {
+  try {
+    closeFile();
+  } finally {
+    const l = lock;
+    lock = null;
+    if (l) l.release();
+    status();
+  }
+}
+
+/** After a stop the lock is kept for a moment: a waiting page must hear of the stop before it could
+ *  take over. */
+function letGoSoon() {
+  setTimeout(() => inOrder(() => { if (!on && lock) letGo(); }), STOP_HOLD_MS);
 }
 
 function flush() {
@@ -90,6 +162,7 @@ function closeFile() {
   } finally {
     cur = null;
     c.h.close();
+    others.postMessage("files");
   }
 }
 
@@ -110,7 +183,10 @@ function write(bytes, at) {
 
 async function audio({ pcm, tFirst, newSession, rate }) {
   if (!on || !dir) return;
+  heardAt = Date.now();
   try {
+    if (!lock) await takeLock();
+    if (!lock || !lock.held) return;
     if (cur && (newSession || cur.rate !== rate || cur.bytes >= SEGMENT_SECONDS * rate * 2)) closeFile();
     if (tFirst < retryAt) return;
     if (Date.now() - spaceAt > SPACE_CHECK_MS && !(await checkSpace())) {
@@ -140,6 +216,7 @@ function stopFull() {
   on = false;
   full = true;
   try { closeFile(); } catch { /* repaired at the next start */ }
+  letGoSoon();
   status();
 }
 
@@ -147,6 +224,7 @@ function stopFull() {
  *  next sound goes on in a new one, with no gap. */
 async function zips(info) {
   closeFile();
+  await scan();
   const list = [...files.values()].filter((f) => f.bytes > 0).sort((a, b) => a.ms - b.ms)
     .map((f) => ({ ...f, size: f.bytes + WAV_HEADER }));
   const out = [];
@@ -183,14 +261,17 @@ async function handle(m) {
       on = !full;
       status();
       break;
-    case "stop": on = false; closeFile(); status(); break;
+    case "stop": on = false; letGoSoon(); closeFile(); status(); break;
     case "audio": await audio(m); break;
-    case "close_file": closeFile(); status(); break; // the page may be frozen or closed next
+    case "close_file": letGo(); break; // the page may be frozen or closed next
     case "zips": post({ type: "reply", id: m.id, zips: await zips(m.info) }); status(); break;
     case "delete":
       on = false;
+      letGoSoon();
       closeFile();
+      await scan();
       for (const n of [...files.keys()]) { await dir.removeEntry(n); files.delete(n); }
+      others.postMessage("files");
       full = false; error = "";
       await checkSpace();
       post({ type: "reply", id: m.id });
@@ -201,11 +282,11 @@ async function handle(m) {
 
 // one at a time, in order: opening a file waits, and the sound must not overtake it
 let chain = Promise.resolve();
-self.onmessage = (ev) => {
-  const m = ev.data;
-  chain = chain.then(() => handle(m)).catch((e) => {
+function inOrder(fn, id) {
+  chain = chain.then(fn).catch((e) => {
     error = String(e && e.message || e);
-    if (m.id !== undefined) post({ type: "reply", id: m.id, error });
+    if (id !== undefined) post({ type: "reply", id, error });
     status();
   });
-};
+}
+self.onmessage = (ev) => inOrder(() => handle(ev.data), ev.data.id);

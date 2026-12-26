@@ -260,6 +260,8 @@ promise (many suppress steady noise, such as a buzz).
   worker separate from the tracker. A crash or an empty battery loses seconds, not the recording,
   and after a reload it goes on in a new file.
 - As with all of phone mode, the page must stay in front: in the background Android gives it silence.
+- With the app open twice (installed, and in a browser tab) only one of them records; the other says
+  so and takes over if the first closes. *Stop* in either stops both.
 - It stops after 30 hours, or when the phone is almost out of storage, and keeps what it has.
 - *Save the recording* downloads it as zips of up to 1 GB, and works while it records. Unpack them
   all into one folder on the PC and run `calibrate <folder>` or `replay <folder>`. Then delete it

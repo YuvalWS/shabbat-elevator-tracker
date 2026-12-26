@@ -522,6 +522,7 @@
  "raw.space": "Room for about {hours} more hours.",
  "raw.full": "The recording stopped: the phone is almost out of storage. What was recorded is kept.",
  "raw.error": "Writing the recording failed, trying again: {detail}.",
+ "raw.elsewhere": "Another window or tab of this app is recording now. This one takes over if that one closes; Stop here stops the recording there too.",
  "raw.unsupported": "This browser cannot keep a raw recording.",
  "raw.saved": "Saving to Downloads: {name}. Delete the recording here only after the download finishes.",
  "raw.chip": "Recording",

@@ -2,7 +2,8 @@
 // microphone hears, exactly as the tracker gets it, speech included, so it is hidden until a
 // link with ?rawaudio=1 shows it (?rawaudio=0 hides it again), it never starts by itself, and it
 // asks first. It goes on after a reload or a crash, and stops after MAX_HOURS at the latest.
-// phone-raw-worker.js writes the files.
+// phone-raw-worker.js writes the files. With the app open in two pages (installed, and in a browser
+// tab) one of them records and the other waits to take over; Start and Stop count for both.
 
 import { CHANNEL } from "./config.js";
 
@@ -38,9 +39,26 @@ export class RawRecorder {
     this.supported = !!(navigator.storage && navigator.storage.getDirectory && window.FileSystemFileHandle);
     this.shown = lsGet(SHOW_KEY) === "1" || this.on;
     if (this.shown && this.supported) this._open();
+    // (the event only comes from other pages; its key may have the dev build's prefix, so just look)
+    window.addEventListener("storage", () => this._sync());
+  }
+
+  /** Another page started or stopped the recording. */
+  _sync() {
+    const until = Number(lsGet(STATE_KEY)) || 0;
+    if (until === this.until) return;
+    const was = this.on;
+    this.until = until;
+    if (this.on && !this.shown) {
+      this.shown = true;
+      if (this.supported) this._open();
+    } else if (this.on !== was && this.worker) this.worker.postMessage({ type: this.on ? "start" : "stop" });
+    this.api.panel.update();
   }
 
   get on() { return this.until > 0; }
+  /** Another page of the app records; this one takes over when that one closes. */
+  get elsewhere() { return this.on && !!(this.st && this.st.elsewhere); }
   /** Recording was asked for and is not happening. */
   get failing() { return this.on && !!(this.st && this.st.error); }
 
@@ -109,7 +127,8 @@ export class RawRecorder {
     this.worker.postMessage({ type: "audio", pcm, tFirst: d.tFirst, newSession: d.newSession, rate }, [pcm.buffer]);
   }
 
-  /** The page goes to the background or closes: leave a finished file behind. */
+  /** The page goes to the background or closes: leave a finished file behind, and let another page
+   *  of the app record. */
   closeFile() { if (this.on && this.worker) this.worker.postMessage({ type: "close_file" }); }
 
   async zips() {
@@ -155,6 +174,7 @@ export class RawRecorder {
     else if (st) {
       if (st.error) lines.push(t("raw.error", { detail: st.error }));
       if (st.full) lines.push(t("raw.full"));
+      if (this.elsewhere) lines.push(t("raw.elsewhere"));
       lines.push(st.files ? t("raw.status", { time: hmm(st.seconds), mb: Math.max(1, Math.round(st.bytes / 1e6)), n: st.files }) : t("raw.status_none"));
       if (st.free !== null && !st.full && st.free < 2 * MAX_HOURS * BYTES_PER_HOUR) lines.push(t("raw.space", { hours: Math.floor(st.free / BYTES_PER_HOUR) }));
     }

@@ -7,14 +7,15 @@
 //      the screen shows only the learning progress;
 //      a page left open moves to a new version, not on Shabbat;
 //      "I have a settings file" starts from a file; the raw recording survives a crash of the
-//      page and its zip is read by the tracker's replay code;
+//      page and its zip is read by the tracker's replay code, and with two pages open only one
+//      writes it;
 //      a refused microphone (its own Chrome): the warning, its steps and
 //      Try again, and nothing on the page says "listening";
 //   2. the engine: tools/phone_smoke.py in a module worker with the same Pyodide the phone
 //      loads, compared with a CPython run of it (see tools/smoke_check.mjs).
 //
 //   node tools/browser_smoke.mjs        CHROME=<path> picks the browser, PYTHON=<python> the Python
-//   ... --mic | --page | --engine       only that part; the three can run at the same time
+//   ... --mic | --two | --page | --engine  only that part; they can run at the same time
 //
 // Chrome runs headless and muted. Its fake microphone makes up a beep: nothing real is heard.
 // Pyodide comes from its CDN, as on a phone; a profile kept in the temp folder caches it.
@@ -138,8 +139,9 @@ async function launchChrome({ allowMic = true, profile = join(tmpdir(), "shabbat
   };
 }
 
-async function openTab(chrome, url) {
-  const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank" });
+/** newWindow: a window of its own, so that the other pages stay visible beside it. */
+async function openTab(chrome, url, newWindow = false) {
+  const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank", newWindow });
   const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
   const s = (method, params) => chrome.send(method, params, sessionId);
   const errors = [];
@@ -552,6 +554,95 @@ async function micChecks(origin, work) {
   }
 }
 
+/** The raw recording with the app open twice (the installed app and a browser tab): one of them writes. */
+async function rawTwoPages(origin) {
+  const chrome = await launchChrome({ profile: join(tmpdir(), "shabbat-elevator-smoke-two") });
+  try {
+    await twoPagesChecks(chrome, origin);
+  } finally {
+    await chrome.close();
+  }
+}
+
+async function twoPagesChecks(chrome, origin) {
+  const raw = "window.__api.raw";
+  const open = async (query, newWindow) => {
+    const tab = await openTab(chrome, `${origin}/?phone=1${query}`, newWindow);
+    await tab.waitFor(`${LISTENING} && ${raw}.worker && ${raw}.st`, 240000, "the tracker and the recorder");
+    await tab.evaluate("window.confirm = () => true; document.querySelectorAll('dialog[open]').forEach((d) => d.close()); window.__api.panel.open('status')");
+    return tab;
+  };
+  // the files as they are on the disk: [start, end] in seconds
+  const files = (tab) => tab.evaluate(`(async () => {
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("raw");
+    const out = [];
+    for await (const [n, h] of d.entries()) {
+      const t = parseInt(n) / 1000;
+      out.push([t, t + Math.max(0, (await h.getFile()).size - 44) / 32000]);
+    }
+    return out.sort((a, b) => a[0] - b[0]);
+  })()`);
+  const overlap = (list) => list.reduce((n, f, i) => n + (i ? Math.max(0, list[i - 1][1] - f[0]) : 0), 0);
+  const waits = (tab) => tab.waitFor(`${raw}.on && ${raw}.st.elsewhere`, 20000, "the page to say it records elsewhere");
+  const records = (tab) => tab.waitFor(`${raw}.on && ${raw}.st.recording`, 20000, "the page to record");
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+  const first = await open("&rawaudio=1");
+  await first.evaluate("document.getElementById('phone-raw-toggle').click()");
+  const second = await open("", true);
+  await step("two pages open: only one set of files is written", async () => {
+    await pause(12000);
+    const list = await files(second);
+    const vis = await Promise.all([first, second].map((t) => t.evaluate("document.visibilityState")));
+    const end = Math.max(...list.map((f) => f[1]));
+    return { ok: list.length > 0 && overlap(list) < 0.6 && Date.now() / 1000 - end < 8 && vis.every((v) => v === "visible"),
+      detail: `${list.length} files, ${overlap(list).toFixed(1)} s twice, pages ${vis}, ${JSON.stringify(list)}` };
+  });
+  await step("the other page says that recording runs elsewhere", async () => {
+    await waits(second);
+    const g = await second.evaluate(`({ status: document.getElementById('phone-raw-status').textContent,
+      rec: document.getElementById('btn-phone').classList.contains('rec') })`);
+    return { ok: /another window/i.test(g.status) && !g.rec, detail: JSON.stringify(g) };
+  });
+  await first.close();
+  await step("the first page closes: the other one takes over, and knows its files", async () => {
+    await records(second);
+    await second.waitFor(`${raw}.st.files >= 2`, 10000, "both files");
+    const list = await files(second);
+    const gap = Math.max(...list.slice(1).map((f, i) => f[0] - list[i][1]));
+    return { ok: overlap(list) < 0.6 && gap < 10, detail: `${gap.toFixed(1)} s lost at most` };
+  });
+  const third = await open("", true);
+  await step("the recording page goes to the background: the visible one takes over", async () => {
+    await waits(third);
+    // (as visibilitychange does it: headless windows are always visible)
+    await second.evaluate(`${raw}.closeFile(); window.__api._pause()`);
+    await records(third);
+    await second.evaluate("window.__api._resume()");
+    await waits(second);
+  });
+  await step("Stop in the waiting page stops the recording everywhere", async () => {
+    await second.evaluate("document.getElementById('phone-raw-toggle').click()");
+    await third.waitFor(`!${raw}.on && !${raw}.st.on && !${raw}.st.recording`, 10000, "the recording page to stop");
+    const before = await files(third);
+    await pause(6000);
+    const list = await files(third);
+    return { ok: JSON.stringify(list) === JSON.stringify(before) && overlap(list) < 0.6, detail: JSON.stringify([before, list]) };
+  });
+  await step("Delete in one page deletes the files of both", async () => {
+    await second.waitFor("!document.getElementById('phone-raw-delete').disabled", 10000, "the button");
+    await second.evaluate("document.getElementById('phone-raw-delete').click()");
+    await Promise.all([second, third].map((t) => t.waitFor(`${raw}.st.files === 0`, 10000, "no files")));
+    const list = await files(third);
+    return { ok: list.length === 0, detail: JSON.stringify(list) };
+  });
+  const errors = [...first.errors, ...second.errors, ...third.errors];
+  check("no errors in the pages", errors.length === 0, errors.join(" | "));
+  await third.close();
+  await reset(second, origin);
+  await second.close();
+}
+
 async function engineCheck(chrome, origin, cpython) {
   const tab = await openTab(chrome, origin + "/__smoke/index.html");
   const t0 = Date.now();
@@ -580,11 +671,12 @@ const cpython = new Promise((ok, fail) => {
 cpython.catch(() => {}); // awaited later
 const server = await serve(site);
 const origin = `http://127.0.0.1:${server.address().port}`;
-const parts = ["mic", "page", "engine"].filter((p) => process.argv.includes("--" + p));
+const parts = ["mic", "two", "page", "engine"].filter((p) => process.argv.includes("--" + p));
 const runs = (p) => !parts.length || parts.includes(p);
 let chrome;
 try {
   if (runs("mic")) await micChecks(origin, work);
+  if (runs("two")) await rawTwoPages(origin);
   if (runs("page") || runs("engine")) {
     // the engine alone has its own profile, so it can run beside the page checks
     chrome = await launchChrome(runs("page") ? {} : { profile: join(tmpdir(), "shabbat-elevator-smoke-engine") });

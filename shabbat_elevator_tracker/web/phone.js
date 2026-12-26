@@ -792,7 +792,7 @@ class PhonePanel {
     if (a.micProblem()) return { text: t("phone.chip.mic_off"), cls: "bad" };
     if (a.ctx && a.ctx.state !== "running" && a.mic.state !== "asking") return { text: t("phone.chip.tap"), cls: "warn" };
     if (a.unplugged()) return { text: t("phone.chip.unplugged"), cls: "warn" };
-    if (a.raw.on) return a.raw.failing ? { text: t("raw.chip_failing"), cls: "warn" } : { text: t("raw.chip"), cls: "rec" };
+    if (a.raw.on && !a.raw.elsewhere) return a.raw.failing ? { text: t("raw.chip_failing"), cls: "warn" } : { text: t("raw.chip"), cls: "rec" };
     if (!ph || !a.listening()) return { text: t("phone.chip.starting"), cls: "" };
     const l = learning(s);
     if (l && l.inWindow) return { text: t("phone.chip.learning", { n: l.n, m: l.m }), cls: "" };
