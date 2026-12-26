@@ -8,10 +8,13 @@
 //      a page left open moves to a new version, not on Shabbat;
 //      "I have a settings file" starts from a file; the raw recording survives a crash of the
 //      page and its zip is read by the tracker's replay code;
+//      a refused microphone (its own Chrome): the warning, its steps and
+//      Try again, and nothing on the page says "listening";
 //   2. the engine: tools/phone_smoke.py in a module worker with the same Pyodide the phone
 //      loads, compared with a CPython run of it (see tools/smoke_check.mjs).
 //
 //   node tools/browser_smoke.mjs        CHROME=<path> picks the browser, PYTHON=<python> the Python
+//   ... --mic | --page | --engine       only that part; the three can run at the same time
 //
 // Chrome runs headless and muted. Its fake microphone makes up a beep: nothing real is heard.
 // Pyodide comes from its CDN, as on a phone; a profile kept in the temp folder caches it.
@@ -88,12 +91,11 @@ function serve(site) {
 }
 
 // ------------------------------------------------------------------ Chrome over DevTools
-async function launchChrome() {
-  const profile = join(tmpdir(), "shabbat-elevator-smoke-profile");
+async function launchChrome({ allowMic = true, profile = join(tmpdir(), "shabbat-elevator-smoke-profile") } = {}) {
   mkdirSync(profile, { recursive: true });
   const proc = spawn(findChrome(), [
     "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
-    "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--mute-audio",
+    ...(allowMic ? ["--use-fake-ui-for-media-stream"] : []), "--use-fake-device-for-media-stream", "--mute-audio",
     "--no-first-run", "--no-default-browser-check", "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   const wsUrl = await new Promise((ok, fail) => {
@@ -127,9 +129,11 @@ async function launchChrome() {
   return {
     send, on: (fn) => listeners.push(fn),
     async close() {
+      const gone = new Promise((r) => proc.once("exit", r));
       try { await Promise.race([send("Browser.close"), new Promise((r) => setTimeout(r, 5000))]); } catch { /* closing */ }
       ws.close();
       proc.kill();
+      await Promise.race([gone, new Promise((r) => setTimeout(r, 5000))]); // it holds its profile until then
     },
   };
 }
@@ -466,6 +470,88 @@ print(len(files), "files")
   await tab.close();
 }
 
+/** The microphone refused: Chrome without its "always allow" switch, the permission set by hand. */
+async function micChecks(origin, work) {
+  const chrome = await launchChrome({ allowMic: false, profile: join(work, "mic-profile") });
+  const permit = (setting) => chrome.send("Browser.setPermission", { permission: { name: "microphone" }, setting, origin });
+  const LOOK = `(() => { const $ = (id) => document.getElementById(id), vis = (e) => !!e && !e.hidden && e.getClientRects().length > 0;
+    const b = $("phone-mic-retry").getBoundingClientRect(), top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+    return { warning: vis($("phone-mic")), text: $("phone-mic").innerText, retry: vis($("phone-mic-retry")), reachable: top === $("phone-mic-retry"),
+      tap: vis($("phone-tap")), chip: $("phone-chip-text").textContent, title: $("next-title").textContent, main: document.querySelector("main")?.innerText || "",
+      mic: window.__api?.mic, ctx: window.__api?.ctx?.state }; })()`;
+  const HEBREW = new RegExp("[" + String.fromCharCode(0x590) + "-" + String.fromCharCode(0x5ff) + "]");
+  const he = JSON.parse(readFileSync(join(root, "shabbat_elevator_tracker/web/i18n/he.json"), "utf8"));
+  const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
+  let tab;
+  const look = () => tab.evaluate(LOOK);
+  const quietPage = (g) => ![g.chip, g.title, g.main].some((x) => x.includes(he["next.listening"])) && g.chip !== he["phone.chip.listening"];
+  try {
+    await permit("denied");
+    tab = await openTab(chrome, origin + "/");
+    await tab.evaluate("localStorage.setItem('set.lang', 'he')");
+    await tab.go(origin + "/?phone=1");
+    await step("microphone denied: a Hebrew warning with the steps, Try again in reach, and no \"listening\"", async () => {
+      await tab.waitFor("window.__api && window.__api.lastState && window.__api.mic.state === 'blocked'", 240000, "the refusal");
+      await wait(6); // the watchdog has run: it must not cover the warning with "tap to start"
+      const g = await look();
+      const steps = await tab.evaluate("document.querySelectorAll('#phone-mic-help li').length");
+      return { ok: g.warning && g.retry && g.reachable && !g.tap && quietPage(g) && g.title === he["next.not_listening"]
+        && g.chip === he["phone.chip.mic_off"] && HEBREW.test(g.text) && g.text.includes(he["phone.michelp.site"])
+        && g.text.includes(he["phone.michelp.app"]) && steps === 10, detail: JSON.stringify(g) };
+    });
+    if (process.env.SHOT) {
+      await tab.s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await wait(1);
+      writeFileSync(process.env.SHOT, Buffer.from((await tab.s("Page.captureScreenshot", { format: "png" })).data, "base64"));
+      await tab.s("Emulation.clearDeviceMetricsOverride");
+    }
+    const tapRetry = async () => {
+      const p = await tab.evaluate("(() => { const b = document.getElementById('phone-mic-retry').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()");
+      for (const type of ["mousePressed", "mouseReleased"]) await tab.s("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
+    };
+    await step("Try again while still denied says so", async () => {
+      await tapRetry();
+      await tab.waitFor("!document.getElementById('phone-mic-again').hidden", 5000, "the note");
+      return { ok: (await look()).warning };
+    });
+    await step("allowed in the settings: it starts listening by itself and the warning goes", async () => {
+      await permit("granted");
+      await tab.waitFor(LISTENING, 20000, "the microphone");
+      await tab.waitFor("document.getElementById('phone-chip-text').textContent === " + JSON.stringify(he["phone.chip.listening"]), 20000, "the chip");
+      const g = await look();
+      return { ok: !g.warning && !g.tap && g.title === he["next.listening"], detail: JSON.stringify(g) };
+    });
+    await step("the permission taken away while it listens: the warning is back", async () => {
+      await permit("denied");
+      await tab.waitFor("!document.getElementById('phone-mic').hidden && window.__api.mic.state !== 'on'", 30000, "the warning");
+      await tab.waitFor("document.getElementById('next-title').textContent === " + JSON.stringify(he["next.not_listening"]), 5000, "the title");
+      const g = await look();
+      return { ok: quietPage(g), detail: JSON.stringify(g) };
+    });
+    // the site is allowed but Android refuses Chrome: only the error can be imitated here
+    const fakeMic = (body) => tab.evaluate(`(() => { navigator.mediaDevices.getUserMedia = ${body}; })()`);
+    await fakeMic("() => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'))");
+    await step("the site allowed but Chrome itself not: the phone's settings come first", async () => {
+      await permit("granted");
+      await tab.waitFor("window.__api.mic.reason === 'system'", 20000, "the refusal");
+      const g = await look();
+      return { ok: g.warning && g.text.indexOf(he["phone.michelp.app"]) > 0
+        && g.text.indexOf(he["phone.michelp.app"]) < g.text.indexOf(he["phone.michelp.site"]), detail: JSON.stringify(g) };
+    });
+    await fakeMic("() => { window.__asked = (window.__asked || 0) + 1; return new Promise(() => {}); }");
+    await permit("prompt");
+    await step("Chrome's question left open: not listening, and not asked again by itself", async () => {
+      await tapRetry();
+      await wait(26);
+      const g = await look();
+      return { ok: g.warning && quietPage(g) && !g.tap && g.text.includes(he["phone.micwarn.asking"]) && await tab.evaluate("window.__asked === 1"), detail: JSON.stringify(g) };
+    });
+    check("no errors in the page (microphone)", tab.errors.length === 0, tab.errors.join(" | "));
+  } finally {
+    await chrome.close();
+  }
+}
+
 async function engineCheck(chrome, origin, cpython) {
   const tab = await openTab(chrome, origin + "/__smoke/index.html");
   const t0 = Date.now();
@@ -494,16 +580,25 @@ const cpython = new Promise((ok, fail) => {
 cpython.catch(() => {}); // awaited later
 const server = await serve(site);
 const origin = `http://127.0.0.1:${server.address().port}`;
-const chrome = await launchChrome();
+const parts = ["mic", "page", "engine"].filter((p) => process.argv.includes("--" + p));
+const runs = (p) => !parts.length || parts.includes(p);
+let chrome;
 try {
-  await pageChecks(chrome, origin, work);
-  await engineCheck(chrome, origin, cpython);
+  if (runs("mic")) await micChecks(origin, work);
+  if (runs("page") || runs("engine")) {
+    // the engine alone has its own profile, so it can run beside the page checks
+    chrome = await launchChrome(runs("page") ? {} : { profile: join(tmpdir(), "shabbat-elevator-smoke-engine") });
+    if (runs("page")) await pageChecks(chrome, origin, work);
+    if (runs("engine")) await engineCheck(chrome, origin, cpython);
+  }
 } catch (e) {
   check("the run itself", false, String((e && e.stack) || e));
 } finally {
-  await chrome.close();
+  if (chrome) await chrome.close();
   server.close();
-  rmSync(work, { recursive: true, force: true });
+  try {
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch (e) { console.warn("left behind:", e.message); }
 }
 const failed = results.filter((ok) => !ok).length;
 console.log(failed ? `${failed} of ${results.length} checks failed` : `all ${results.length} checks passed`);

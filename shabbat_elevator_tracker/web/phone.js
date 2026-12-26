@@ -9,6 +9,7 @@
 // ?phone=1&import=1 starts from a file instead. The panel (#phone in index.html) and the header
 // chip (#btn-phone) are driven from here.
 
+import { AUDIO_SILENCE_MS, isListening, micHelp, micProblem, micRefusal } from "./phone-mic.js";
 import { forgetRawRecording, RawRecorder } from "./phone-raw.js";
 import { InstallDialog, learning, MainCards, PlaceDialog, Welcome, Wizard } from "./phone-setup.js";
 
@@ -19,7 +20,6 @@ const TEST_ASKED_KEY = "phone.testDataAsked"; // the Shabbat (window start) its 
 const TEST_FILE = { kind: "test_data", name: () => `elevator-test-data-${today()}.zip`, mime: "application/zip" };
 const BACKUP_SKIP_KEY = "phone.backupSkip"; // an imported file: it is a backup already
 const WORKER_SILENCE_MS = 30000; // the worker posts its state at least every 10 s
-const AUDIO_SILENCE_MS = 20000;
 const UNPLUGGED_WARN_MS = 3 * 60 * 1000; // warn when a listening phone has been off the charger this long
 const DEFAULT_RATE = 16000;
 // "Listen on this phone": nothing is known yet, and nothing needs to be.
@@ -98,6 +98,19 @@ export class LocalApiClient {
 
   now() { return Date.now(); }
 
+  /** Is the microphone open and heard? The page says "listening" only then. */
+  listening() {
+    return isListening({ mic: this.mic, ctxState: this.ctx && this.ctx.state, lastChunkAt: this.lastChunkAt, now: Date.now() });
+  }
+
+  micProblem() { return this.config ? micProblem(this.mic, Date.now()) : null; }
+
+  /** "Tap to start" is only for sound that waits for a tap: over a microphone problem it would
+   * cover the warning, and tapping it would not help. */
+  _needTap() {
+    this.panel.needTap(!!this.ctx && this.ctx.state !== "running" && !["blocked", "lost", "asking"].includes(this.mic.state));
+  }
+
   _setTransport(t) {
     if (t !== this.transport) {
       this.transport = t;
@@ -163,6 +176,11 @@ export class LocalApiClient {
   }
 
   async run(config) {
+    if (!micSupported()) { // nothing can be heard here: say so instead of failing silently
+      this.mic = { state: "blocked", detail: "", reason: "unsupported" };
+      this.panel.update();
+      return;
+    }
     // the audio context comes first: its sample rate is the one the tracker must use
     if (!this.ctx) {
       this.ctx = new AudioContext({ sampleRate: DEFAULT_RATE, latencyHint: "playback" });
@@ -222,6 +240,10 @@ export class LocalApiClient {
     const seq = this.audioSeq;
     const stale = () => seq !== this.audioSeq;
     const test = new URLSearchParams(location.search).get("testaudio");
+    this._watchMicPermission();
+    this.mic = { state: "asking", detail: "", askedAt: Date.now() }; // until Chrome answers, nothing is heard
+    this._needTap();
+    this.panel.update();
     try {
       if (test) {
         // testing on a PC: a recording played into the tracker (not to the speakers)
@@ -245,15 +267,18 @@ export class LocalApiClient {
         this.micSettings = settings;
         // the phone's own processing squashes a buzz: say if it stayed on
         const on = ["autoGainControl", "noiseSuppression", "echoCancellation"].filter((k) => s[k] === true);
-        this.mic = { state: "on", detail: on.join(", ") };
-        tr.addEventListener("ended", () => { this.mic = { state: "lost", detail: "" }; this.panel.update(); });
+        const mic = this.mic = { state: "on", detail: on.join(", "), openedAt: Date.now(), mutedAt: tr.muted ? Date.now() : 0 };
+        tr.addEventListener("ended", () => { if (stale()) return; this.mic = { state: "lost", detail: "" }; this.panel.update(); });
+        // open, but Android gives it silence (its microphone switch, or a call)
+        tr.addEventListener("mute", () => { mic.mutedAt = Date.now(); this.panel.update(); });
+        tr.addEventListener("unmute", () => { mic.mutedAt = 0; this.panel.update(); });
       }
     } catch (e) {
       if (stale()) return; // a newer start decides
-      const reason = await micRefusal(e);
+      const reason = micRefusal(e, await micPermissionState(), micSupported());
       if (stale()) return;
       this.mic = { state: "blocked", detail: String(e && e.message || e), reason };
-      this._watchMicPermission();
+      this._needTap();
       this.panel.update();
       return;
     }
@@ -268,7 +293,7 @@ export class LocalApiClient {
     if (this.ctx.state !== "running") {
       try { await this.ctx.resume(); } catch { /* needs a tap */ }
     }
-    this.panel.needTap(this.ctx.state !== "running");
+    this._needTap();
     this.panel.update();
   }
 
@@ -316,17 +341,28 @@ export class LocalApiClient {
 
   /** "Try again" on the warning: a tap, so Chrome may ask again after a closed question. */
   async retryMic() {
+    const before = this.mic.reason;
     try { await this.ctx.resume(); } catch { /* the tap screen follows */ }
     await this._startAudio();
-    this.panel.needTap(this.ctx.state !== "running");
+    // refused again, at once and without a question: show that the tap did something
+    if (this.mic.state === "blocked" && this.mic.reason === before) { this.mic.again = true; this.panel.update(); }
   }
 
-  /** Allowed in Chrome's settings while the page is open: start listening without a tap. */
+  /** The permission changed while the page is open: allowed, start listening without a tap; taken
+   * away, say so at once. */
   async _watchMicPermission() {
     if (this.micPermission || !navigator.permissions) return;
     try { this.micPermission = await navigator.permissions.query({ name: "microphone" }); } catch { return; }
     this.micPermission.addEventListener("change", () => {
-      if (this.micPermission.state === "granted" && this.mic.state === "blocked" && !this.paused) this._startAudio();
+      if (this.paused || this.testEl) return;
+      const st = this.micPermission.state;
+      if (st === "granted" && this.mic.state === "blocked") this._startAudio();
+      else if (st === "denied" && this.mic.state !== "blocked") {
+        this._stopAudio();
+        this.mic = { state: "blocked", detail: "", reason: "denied" };
+        this._needTap();
+        this.panel.update();
+      }
     });
   }
 
@@ -335,13 +371,15 @@ export class LocalApiClient {
     this.paused = false;
     // the frozen worker answers again in a moment: do not take its silence for a crash
     this.lastContact = this.lastChunkAt = Date.now();
-    try { await this.ctx.resume(); } catch { /* needs a tap: the page asks for one */ }
+    // not waited for: without a tap it may never answer, and the microphone must be tried anyway
+    this.ctx.resume().catch(() => { /* needs a tap: the page asks for one */ });
     await this._startAudio();
   }
 
   async tapToStart() {
     try { await this.ctx.resume(); } catch { /* ignore */ }
-    this.panel.needTap(this.ctx.state !== "running");
+    this._needTap();
+    this.panel.update();
   }
 
   _watch() {
@@ -358,11 +396,12 @@ export class LocalApiClient {
     if (this.paused) return;
     if (this.ctx && this.ctx.state === "running" && this.mic.state !== "test"
         && !(this.mic.state === "blocked" && this.mic.reason !== "busy") // never ask again by itself
+        && !(this.mic.state === "asking" && this.micPermission?.state !== "granted") // the question is still open
         && now - this.lastChunkAt > AUDIO_SILENCE_MS && now - (this.audioRestartAt || 0) > AUDIO_SILENCE_MS) {
       this.audioRestartAt = now;
       this._startAudio();
     }
-    if (this.ctx) this.panel.needTap(this.ctx.state !== "running");
+    this._needTap();
     this.panel.update();
   }
 
@@ -414,18 +453,11 @@ export class LocalApiClient {
   send(type) { if (this.worker) this.worker.postMessage({ type }); }
 }
 
-/** Why the microphone could not be opened: denied (blocked in the browser's settings), dismissed
- * (the question was closed or refused this time: asking again with a tap may work), busy (another
- * app has it) or none (no microphone). */
-async function micRefusal(e) {
-  const name = e && e.name;
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "none";
-  if (name === "NotReadableError" || name === "AbortError") return "busy";
-  try {
-    const st = await navigator.permissions.query({ name: "microphone" });
-    if (st.state === "denied") return "denied";
-  } catch { /* no permissions API: treat it as a closed question */ }
-  return "dismissed";
+/** Can this browser give a page a microphone at all? (Not without HTTPS, nor in some apps' browsers.) */
+const micSupported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.AudioWorkletNode);
+
+async function micPermissionState() {
+  try { return (await navigator.permissions.query({ name: "microphone" })).state; } catch { return null; }
 }
 
 /** A download to the phone's Downloads folder. (Not the share sheet: Chrome on Android shares
@@ -757,14 +789,42 @@ class PhonePanel {
     const s = a.lastState, ph = s && s.phone;
     if (!a.config) return { text: t("phone.chip.setup"), cls: "warn" };
     if (a.engine.phase === "error") return { text: t("phone.chip.error"), cls: "bad" };
-    if (a.mic.state === "blocked" || a.mic.state === "lost") return { text: t("phone.chip.mic_off"), cls: "bad" };
-    if (a.ctx && a.ctx.state !== "running") return { text: t("phone.chip.tap"), cls: "warn" };
+    if (a.micProblem()) return { text: t("phone.chip.mic_off"), cls: "bad" };
+    if (a.ctx && a.ctx.state !== "running" && a.mic.state !== "asking") return { text: t("phone.chip.tap"), cls: "warn" };
     if (a.unplugged()) return { text: t("phone.chip.unplugged"), cls: "warn" };
     if (a.raw.on) return a.raw.failing ? { text: t("raw.chip_failing"), cls: "warn" } : { text: t("raw.chip"), cls: "rec" };
-    if (!ph) return { text: t("phone.chip.starting"), cls: "" };
+    if (!ph || !a.listening()) return { text: t("phone.chip.starting"), cls: "" };
     const l = learning(s);
     if (l && l.inWindow) return { text: t("phone.chip.learning", { n: l.n, m: l.m }), cls: "" };
     return { text: t("phone.chip.listening"), cls: "ok" };
+  }
+
+  /** The warning that this phone does not listen: why, and the steps that allow the microphone.
+   * Written only when it changes, so a screen reader does not read it again and again. */
+  _micWarning(why) {
+    const t = this.t, again = !!this.api.mic.again;
+    const key = why && [why, again, document.documentElement.lang].join();
+    if (key === this.micKey) return;
+    this.micKey = key;
+    const help = $("phone-mic-help");
+    help.textContent = "";
+    if (why) {
+      $("phone-mic-text").textContent = t("phone.micwarn." + why);
+      $("phone-mic-again").hidden = !again;
+      $("phone-mic-retry").hidden = why === "none" || why === "unsupported";
+      for (const [i, part] of micHelp(why).entries()) {
+        const h = document.createElement("h3");
+        h.textContent = (i ? t("phone.michelp.still") + " " : "") + t(`phone.michelp.${part}`);
+        const ol = document.createElement("ol");
+        for (const line of t(`phone.michelp.${part}_steps`).split("\n")) {
+          const li = document.createElement("li");
+          li.textContent = line;
+          ol.append(li);
+        }
+        help.append(h, ol);
+      }
+    }
+    $("phone-mic").hidden = !why;
   }
 
   update() {
@@ -784,13 +844,7 @@ class PhonePanel {
     if ($("phone-import").open) $("phone-import-loading").hidden = a.engine.phase === "ready" || a.engine.phase === "error";
     $("phone-import-pick").disabled = !$("phone-import").open || (a.engine.phase !== "ready" && a.engine.phase !== "error");
     // not listening: a warning that stays until it is fixed, with the way to fix it
-    const micOff = a.config && (a.mic.state === "blocked" || a.mic.state === "lost");
-    if (micOff) {
-      const why = a.mic.state === "lost" ? "lost" : a.mic.reason || "dismissed";
-      $("phone-mic-text").textContent = t("phone.micwarn." + why);
-      $("phone-mic-retry").hidden = why === "none";
-    }
-    $("phone-mic").hidden = !micOff;
+    this._micWarning(a.micProblem());
     this._maybeTestDataFromLink();
     if (!this.dlg.open) return;
 
@@ -805,7 +859,7 @@ class PhonePanel {
       const ago = a.lastChunkAt ? Math.round((Date.now() - a.lastChunkAt) / 1000) : null;
       const micText = t("phone.mic." + (a.mic.state || "off"))
         + (a.mic.state === "on" && ago !== null ? " · " + t("phone.mic.last_audio", { s: ago }) : "");
-      rows.push([t("phone.status.mic"), micText, ["blocked", "lost"].includes(a.mic.state) ? "bad" : ""]);
+      rows.push([t("phone.status.mic"), micText, a.micProblem() ? "bad" : ""]);
       if (a.mic.state === "on" && a.mic.detail) rows.push(["", t("phone.mic.processing", { what: a.mic.detail }), "warn"]);
       if (a.mic.state === "blocked") rows.push(["", t("phone.mic.blocked_help"), "warn"]);
       if (s && s.sync) rows.push([t("phone.status.tracker"), ph && ph.learning ? t("phone.tracker.learning") : t("state." + s.sync.state), ""]);

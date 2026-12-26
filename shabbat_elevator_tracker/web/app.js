@@ -317,6 +317,7 @@ function reasonText() {
   }
   if (p.reason === "learning" && phoneMode) return ""; // the learning card below says it, with the progress
   if (p.reason === "no_sync" && state.sync.state === "provisional") return t("reason.provisional");
+  if (deaf() && ["no_sync", "elevator_paused"].includes(p.reason || "no_sync")) return t("reason.not_listening");
   return t("reason." + (p.reason || "no_sync"));
 }
 
@@ -396,10 +397,10 @@ function render() {
 
   // car line
   const car = $("car-line");
-  if (floorOnly()) car.textContent = lostMs > STALE_HIDE_MS ? "" : t("state." + sy.state);
+  if (floorOnly()) car.textContent = lostMs > STALE_HIDE_MS ? "" : syncText(sy.state);
   else if (pos && pos.kind === "stop") car.textContent = t("car.at_floor", { floor: pos.floor }) + " · " + t("doors." + pos.doors);
   else if (pos) car.textContent = t("car.moving", { from: pos.from, to: pos.to }) + " · " + t("direction." + pos.direction);
-  else car.textContent = lostMs > STALE_HIDE_MS ? "" : t("state." + sy.state);
+  else car.textContent = lostMs > STALE_HIDE_MS ? "" : syncText(sy.state);
 
   renderRoute(pos);
   $("shaft-panel").hidden = floorOnly();
@@ -433,15 +434,18 @@ function renderLeave(tl, f, n, now) {
 }
 
 let nextTitleKey = "";
+/** A phone that is the tracker but does not hear anything now: nothing may say it is listening. */
+const deaf = () => phoneMode && !!window.__api && !window.__api.listening();
+const syncText = (s) => t(s === "searching" && deaf() ? "state.not_listening" : "state." + s);
 function renderNextTitle(f, valid) {
-  const key = (f || "") + (tr?.lang || "") + floorOnly() + valid;
+  const key = (f || "") + (tr?.lang || "") + floorOnly() + valid + deaf();
   if (key === nextTitleKey) return;
   nextTitleKey = key;
   const el = $("next-title");
   el.textContent = "";
   if (!f) return;
   // a phone that knows only its own floor and has no prediction yet: say what it is doing
-  if (floorOnly()) { el.textContent = t(valid ? "next.title_mine" : "next.listening"); return; }
+  if (floorOnly()) { el.textContent = t(valid ? "next.title_mine" : deaf() ? "next.not_listening" : "next.listening"); return; }
   // "Next arrival at floor {floor}" with the floor number emphasised
   const [before, after = ""] = t("next.title").split("{floor}");
   const num = document.createElement("bdi");

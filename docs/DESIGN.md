@@ -1134,6 +1134,13 @@ runs everything; nothing is sent out.
   into an `AudioContext` at 16 kHz and an AudioWorklet (`web/phone-worklet.js`) that cuts 0.5 s
   Int16 chunks and stamps each with the wall-clock time of its first sample, on the audio thread.
   When the audio clock and the wall clock drift more than 0.5 s apart it starts a new session.
+- **No microphone** (`web/phone-mic.js`, `tests/web/phone-mic.test.mjs`): the page says
+  "listening" only while the microphone is open and delivers sound (`isListening`). Otherwise a
+  warning says why (`micRefusal`: getUserMedia's error with the Permissions API state) with the
+  steps to allow it in Chrome's site settings and in Android's permission for Chrome, and Try
+  again. A refusal with the permission `granted` means Android refused Chrome; Chrome does not
+  always tell the two apart, so both lists are shown, the likely one first. "Tap to start" never
+  covers the warning. Allowing it starts listening by itself; an open question is not asked again.
 - **Engine:** a module Web Worker (`web/phone-worker.js`) loads Pyodide (pinned version) from
   jsDelivr and this package from `GET /phone/tracker.zip` (`phonebundle.py`), and runs
   `embedded.Phone`: a `Service` with `audio.source: push` (`ingest.PushIngest`: no ffmpeg; the
