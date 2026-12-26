@@ -74,6 +74,8 @@ def test_no_hebrew_outside_strings_files(root):
         text = p.read_text(encoding="utf-8", errors="ignore")
         if rel == "README.md":  # its link to the Hebrew README is named in Hebrew
             text = "\n".join(line for line in text.splitlines() if "(README.he.md)" not in line)
+        if rel.endswith("web/index.html"):  # the memorial line in the footer: Hebrew in every language
+            text = "\n".join(line for line in text.splitlines() if 'class="memorial"' not in line)
         if HEBREW.search(text):
             bad.append(rel)
     assert not bad, bad

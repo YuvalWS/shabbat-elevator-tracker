@@ -1,4 +1,4 @@
-import { CHANNEL, DEFAULT_API_BASE } from "./config.js"; // first: a test build's storage prefix
+import { CHANNEL, VERSION, DEFAULT_API_BASE } from "./config.js"; // first: a test build's storage prefix
 import { ApiClient, testServer } from "./api.js";
 import { LANGS, Translator, autoLang, loadStrings } from "./i18n.js";
 import { nextArrival, position } from "./model.js";
@@ -95,6 +95,7 @@ async function applyLanguage() {
   lastFloorsKey = "";
   shaft.key = "";
   if (state) onState(state);
+  renderVersion();
   render();
 }
 
@@ -262,11 +263,17 @@ function onState(s) {
   const name = buildingName(s.building);
   $("title").textContent = name || t("app.title");
   document.title = (name ? name + " · " : "") + t("app.title");
-  $("version").textContent = t("footer.version", { v: s.version || "?" }) + (CHANNEL ? ` · ${CHANNEL} build` : "");
+  renderVersion();
   buildFloors();
   renderShabbat();
   if (ui.advanced) renderDebug();
   render();
+}
+
+function renderVersion() {
+  const v = VERSION || state?.version;
+  $("version").hidden = $("version-sep").hidden = !v;
+  $("version").textContent = v ? t("footer.version", { v }) + (CHANNEL ? ` · ${CHANNEL} build` : "") : "";
 }
 
 function showMessage(text, cls, invalid = !!text) {
@@ -680,6 +687,7 @@ function setupControls() {
   };
   $("btn-save").addEventListener("click", saveAndClose);
   $("btn-x").addEventListener("click", saveAndClose);
+  $("btn-credits").addEventListener("click", () => $("credits").showModal());
   window.addEventListener("resize", applyTier);
 }
 
