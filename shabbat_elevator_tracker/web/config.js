@@ -5,3 +5,5 @@ export const DEFAULT_API_BASE = "";
 // A test build beside the main site, on the same origin ("dev": tools/build_site.py --channel dev).
 // Its storage is kept apart, so testing it never touches the main site's phone setup.
 export const CHANNEL = "";
+// The version of these files; empty = the same as the server's (it serves both).
+export const VERSION = "";

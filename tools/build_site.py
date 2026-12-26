@@ -17,6 +17,7 @@ import json
 import shutil
 from pathlib import Path
 
+from shabbat_elevator_tracker import __version__
 from shabbat_elevator_tracker.phonebundle import build_zip
 
 WEB = Path(__file__).resolve().parents[1] / "shabbat_elevator_tracker" / "web"
@@ -24,11 +25,13 @@ CONFIG_JS = """// The generic site: no default server. The page asks where the t
 // address, or this phone as the listener); ?api=<address> in a link chooses a server.
 export const DEFAULT_API_BASE = null;
 export const CHANNEL = "";
+export const VERSION = {version};
 """
 
 CHANNEL_JS = """// A test build beside the main site, on the same origin: its storage is kept apart.
 export const DEFAULT_API_BASE = null;
 export const CHANNEL = {channel};
+export const VERSION = {version};
 if (typeof Storage !== "undefined") {{
   const prefix = {prefix};
   const {{ getItem, setItem, removeItem }} = Storage.prototype;
@@ -44,14 +47,15 @@ def build(out: Path, channel: str = "") -> None:
         shutil.rmtree(out)
     shutil.copytree(WEB, out, ignore=shutil.ignore_patterns("__init__.py", "__pycache__", "*.pyc"))
     if channel:
-        js = CHANNEL_JS.format(channel=json.dumps(channel), prefix=json.dumps(channel + ":"))
+        js = CHANNEL_JS.format(channel=json.dumps(channel), prefix=json.dumps(channel + ":"),
+                               version=json.dumps(__version__))
         (out / "config.js").write_text(js, encoding="utf-8")
         manifest = json.loads((out / "manifest.webmanifest").read_text(encoding="utf-8"))
         manifest["name"] += f" ({channel})"
         manifest["short_name"] += f" {channel}"
         (out / "manifest.webmanifest").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     else:
-        (out / "config.js").write_text(CONFIG_JS, encoding="utf-8")
+        (out / "config.js").write_text(CONFIG_JS.format(version=json.dumps(__version__)), encoding="utf-8")
     (out / "phone").mkdir()
     (out / "phone" / "tracker.zip").write_bytes(build_zip())
     (out / ".nojekyll").write_text("", encoding="utf-8")

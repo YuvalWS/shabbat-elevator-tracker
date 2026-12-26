@@ -105,15 +105,15 @@
   </section>
 
   <footer class="foot">
-    <span><span data-i18n="about.made_by">Made by</span>
-      <a href="https://github.com/YuvalWS" target="_blank" rel="noopener">YuvalWS</a></span>
-    <span class="sep">·</span>
-    <span><span data-i18n="about.credit">Based on the idea of</span>
-      <a href="https://github.com/udid/shabat_elevator" target="_blank" rel="noopener">udid/shabat_elevator</a></span>
-    <span class="sep">·</span>
-    <a href="https://github.com/YuvalWS/shabbat-elevator-tracker" target="_blank" rel="noopener" data-i18n="about.source">Source code</a>
-    <span class="sep">·</span>
-    <span id="version"></span>
+    <div class="memorial" lang="he" dir="rtl">לעילוי נשמת יוסף ואילנה וייס</div>
+    <div class="foot-row">
+      <span><span data-i18n="about.made_by">Developed by</span>
+        <a href="https://github.com/YuvalWS" target="_blank" rel="noopener">YuvalWS</a></span>
+      <span class="sep">·</span>
+      <span id="version"></span>
+      <span class="sep" id="version-sep">·</span>
+      <button type="button" class="linkish" id="btn-credits" aria-haspopup="dialog" data-i18n="credits.title">Source &amp; credits</button>
+    </div>
   </footer>
 </div>
 
@@ -197,6 +197,18 @@
       <button type="button" id="btn-save" data-i18n="settings.save">Save</button>
       <button value="close" data-i18n="settings.close">Close</button>
     </div>
+  </form>
+</dialog>
+
+<!-- From the footer -->
+<dialog id="credits">
+  <form method="dialog" class="settings-form">
+    <div class="dlg-head"><h2 data-i18n="credits.title">Source &amp; credits</h2></div>
+    <p><a href="https://github.com/YuvalWS/shabbat-elevator-tracker" target="_blank" rel="noopener" data-i18n="about.source">Source code</a></p>
+    <p><a href="https://github.com/YuvalWS/shabbat-elevator-tracker/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="about.license">License: GPL-3.0-or-later</a></p>
+    <p><span data-i18n="about.credit">Based on the idea of</span>
+      <a href="https://github.com/udid/shabat_elevator" target="_blank" rel="noopener">udid/shabat_elevator</a></p>
+    <div class="actions"><button value="close" data-i18n="settings.close" autofocus>Close</button></div>
   </form>
 </dialog>
 
