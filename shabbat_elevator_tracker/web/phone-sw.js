@@ -30,7 +30,10 @@ async function cacheFirst(req) {
 async function networkFirst(req) {
   const c = await caches.open(CACHE);
   try {
-    const r = await fetch(req);
+    // past the browser's own cache (GitHub Pages allows it 10 minutes), so an opened app is the
+    // newest version; a page load cannot be re-made with other options, so by its address
+    const r = req.mode === "navigate" ? await fetch(req.url, { cache: "no-cache" })
+      : await fetch(req, req.cache === "default" ? { cache: "no-cache" } : {});
     if (r.ok) c.put(req, r.clone());
     return r;
   } catch (err) {

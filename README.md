@@ -260,6 +260,8 @@ promise (many suppress steady noise, such as a buzz).
   worker separate from the tracker. A crash or an empty battery loses seconds, not the recording,
   and after a reload it goes on in a new file.
 - As with all of phone mode, the page must stay in front: in the background Android gives it silence.
+- With the app open twice (installed, and in a browser tab) only one of them records; the other says
+  so and takes over if the first closes. *Stop* in either stops both.
 - It stops after 30 hours, or when the phone is almost out of storage, and keeps what it has.
 - *Save the recording* downloads it as zips of up to 1 GB, and works while it records. Unpack them
   all into one folder on the PC and run `calibrate <folder>` or `replay <folder>`. Then delete it
@@ -269,7 +271,10 @@ promise (many suppress steady noise, such as a buzz).
 cycle in the whole 0.3-4 kHz range and, if nothing repeats there, in the loudest single band; it
 looks for the buzz among sounds 25 dB over the background and, if that finds too few, 20 and
 then 15 dB. In tests a buzz 11 dB over the background in its own band is still learned. The
-learning report says where it was found.
+learning report says where it was found. If nothing is loud enough, it looks for a sound only by
+its repetition: something that comes back at the same moment of every round, even if no single
+time stands out. That takes 8 rounds or more (an hour or two; longer in a noisy home). If the buzz
+is as faint as the changes in the room, the phone goes on learning: move it closer to the door.
 
 **Moved after learning.** What was learned stays: the next Shabbat the phone only needs a buzz
 or two to know where the elevator is. If the phone is then put somewhere the buzz is much

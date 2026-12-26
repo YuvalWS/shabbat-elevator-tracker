@@ -49,6 +49,10 @@ DEFAULTS: dict[str, Any] = {
         "min_similarity": 0.80,
         "background_window_seconds": 30,
         "background_percentile": 20,
+        "smooth_seconds": 0.0,  # > 0: a faint buzz, averaged over about its own length
+        "minus_room": False,  # with smooth_seconds: the band's level less the median band's
+        "beeps": False,  # with smooth_seconds: a train of beeps (the loudest moment of each second)
+        "rounds_only": False,  # with smooth_seconds: never lock on single sounds, only on several rounds together
     },
     "sync": {
         "gate_seconds": 8.0,
@@ -354,6 +358,8 @@ def validate(cfg: Config) -> None:
         errs.append("detector.band_hz must be within [0, sample_rate/2] and low < high")
     if float(d["release_db"]) >= float(d["threshold_db"]):
         errs.append("detector.release_db must be lower than detector.threshold_db")
+    if not 0 <= float(d["smooth_seconds"]) <= 30:
+        errs.append("detector.smooth_seconds must be between 0 and 30")
     if d.get("signature") is not None and len(d["signature"]) != int(sr / 2 // 100):
         errs.append(f"detector.signature must have {int(sr / 2 // 100)} values for this sample rate")
 

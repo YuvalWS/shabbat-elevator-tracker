@@ -138,6 +138,9 @@ class SyncEngine:
         self.syncs_total = 0
         self._stream_gap = False
         self._now = 0.0
+        # faint sounds: was the room quiet enough to hear a stop at t? (None: always)
+        self.audible: Callable[[float], bool] | None = None
+        self.unheard = 0  # expected stops in a row that a loud room drowned out
         self._slot: tuple | None = None  # (expected, error, cycle before, previous anchor, k)
         # what this elevator's anchor sounds like (mean excess spectrum), learned from syncs
         self.ref_spectrum = None
@@ -190,6 +193,7 @@ class SyncEngine:
         self.last_sync_at = anchor
         self.locked_since = now if not was_locked or kind != "sync" else self.locked_since
         self.missed = 0
+        self.unheard = 0
         self.n_next = 1
         self.source = source
         self.syncs_total += 1
@@ -344,6 +348,32 @@ class SyncEngine:
         sim = similarity(cand.spectrum, self.ref_spectrum)
         return sim is not None and sim >= self.p.quick_lock_min_similarity
 
+    def rounds(self, found: dict, now: float) -> str | None:
+        """A faint sound found by laying the last rounds on top of each other (`RoundTracker`):
+        `onset` is its time in the last round it was heard in. It locks, keeps a lock alive, or
+        moves it when the expected stops are not heard."""
+        self._now = now
+        t = found["onset"] - self.p.offset_seconds
+        info = {"via": "rounds", "heard": found["heard"], "of": found["rounds"]}
+        verdict = None
+        if not self.locked or self.last_anchor is None:
+            self._lock(t, now, "audio", "lock", **info)
+            verdict = "lock"
+        else:
+            rel = t - self.last_anchor
+            k = round(rel / self.cycle)
+            err = rel - k * self.cycle
+            if abs(err) <= self.p.gate_seconds:
+                if k >= 1:
+                    self._lock(t, now, "audio", "sync", error_s=round(err, 2), **info)
+                    self._slot = None
+                    verdict = "sync"
+            elif self.missed >= 2:
+                self._lock(t, now, "audio", "rephase", **info)
+                verdict = "rephase"
+        self._set_state(now)
+        return verdict
+
     def manual_sync(self, anchor_time: float, now: float) -> None:
         self._now = now
         self._lock(anchor_time, now, "manual", "lock")
@@ -360,7 +390,9 @@ class SyncEngine:
             while now > self.expected_next() + self.p.gate_seconds + self.p.report_delay_seconds:
                 exp = self.expected_next()
                 self.n_next += 1
-                if not self._stream_gap:
+                if self.audible is not None and self.confirmed and not self.audible(exp):
+                    self.unheard += 1  # says nothing about the elevator; `stale` still limits it
+                elif not self._stream_gap:
                     self.missed += 1
                     self._emit("miss", now, expected=exp, missed=self.missed)
                 if not self.confirmed and self.missed >= 1:
@@ -409,7 +441,7 @@ class SyncEngine:
     def approximate(self) -> bool:
         """Locked, but the last several stops were not heard: the times are a guess."""
         w = self.p.warn_after_missed
-        return self.locked and w > 0 and self.missed >= w
+        return self.locked and w > 0 and self.missed + self.unheard >= w
 
     def _usual_on_phase(self, cand: Candidate, err: float) -> bool:
         """On the expected beat (within `phase_accept_seconds`) and as long as the anchor sound

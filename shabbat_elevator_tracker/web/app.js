@@ -1,8 +1,9 @@
-import { CHANNEL, VERSION, DEFAULT_API_BASE } from "./config.js"; // first: a test build's storage prefix
+import { BUILD, CHANNEL, DEFAULT_API_BASE, VERSION } from "./config.js"; // first: a test build's storage prefix
 import { ApiClient, testServer } from "./api.js";
 import { LANGS, Translator, autoLang, loadStrings } from "./i18n.js";
 import { nextArrival, position } from "./model.js";
 import { Shaft } from "./shaft.js";
+import { Updater } from "./update.js";
 import { ScreenKeeper } from "./wake.js";
 
 const SUPPORTED_API = 1;
@@ -255,6 +256,7 @@ function buildFloors() {
 // ---------------------------------------------------------------- state
 function onState(s) {
   state = s;
+  if (apiBase === "") updater.serverVersion(s.version);
   if (s.api_version !== SUPPORTED_API) {
     showMessage(t("status.server_version", { v: s.api_version }), "bad");
     return;
@@ -270,10 +272,30 @@ function onState(s) {
   render();
 }
 
+// A new version loads by itself, but not under a finger, an open dialog, full screen (a reload
+// leaves it) or a raw recording.
+const updater = new Updater({
+  calendar: () => state?.calendar,
+  busy: () => !!document.querySelector("dialog[open]") || !!fsElement() || localStorage.getItem("phone.raw") !== null,
+});
+
+/** Say once that the version changed since the last visit. */
+function noteUpdate(v) {
+  const before = store.get("version");
+  if (v === before) return;
+  store.set("version", v);
+  if (!before) return;
+  const n = $("updated");
+  n.textContent = t("footer.updated", { v });
+  n.hidden = false;
+  setTimeout(() => { n.hidden = true; }, 12000);
+}
+
 function renderVersion() {
-  const v = VERSION || state?.version;
+  const v = VERSION || (apiBase === "" ? state?.version : null);
+  if (v) noteUpdate(v);
   $("version").hidden = $("version-sep").hidden = !v;
-  $("version").textContent = v ? t("footer.version", { v }) + (CHANNEL ? ` · ${CHANNEL} build` : "") : "";
+  $("version").textContent = v ? t("footer.version", { v }) + (CHANNEL ? ` · ${CHANNEL} build ${BUILD.slice(0, 7)}` : "") : "";
 }
 
 function showMessage(text, cls, invalid = !!text) {
@@ -295,6 +317,7 @@ function reasonText() {
   }
   if (p.reason === "learning" && phoneMode) return ""; // the learning card below says it, with the progress
   if (p.reason === "no_sync" && state.sync.state === "provisional") return t("reason.provisional");
+  if (deaf() && ["no_sync", "elevator_paused"].includes(p.reason || "no_sync")) return t("reason.not_listening");
   return t("reason." + (p.reason || "no_sync"));
 }
 
@@ -374,10 +397,10 @@ function render() {
 
   // car line
   const car = $("car-line");
-  if (floorOnly()) car.textContent = lostMs > STALE_HIDE_MS ? "" : t("state." + sy.state);
+  if (floorOnly()) car.textContent = lostMs > STALE_HIDE_MS ? "" : syncText(sy.state);
   else if (pos && pos.kind === "stop") car.textContent = t("car.at_floor", { floor: pos.floor }) + " · " + t("doors." + pos.doors);
   else if (pos) car.textContent = t("car.moving", { from: pos.from, to: pos.to }) + " · " + t("direction." + pos.direction);
-  else car.textContent = lostMs > STALE_HIDE_MS ? "" : t("state." + sy.state);
+  else car.textContent = lostMs > STALE_HIDE_MS ? "" : syncText(sy.state);
 
   renderRoute(pos);
   $("shaft-panel").hidden = floorOnly();
@@ -411,15 +434,18 @@ function renderLeave(tl, f, n, now) {
 }
 
 let nextTitleKey = "";
+/** A phone that is the tracker but does not hear anything now: nothing may say it is listening. */
+const deaf = () => phoneMode && !!window.__api && !window.__api.listening();
+const syncText = (s) => t(s === "searching" && deaf() ? "state.not_listening" : "state." + s);
 function renderNextTitle(f, valid) {
-  const key = (f || "") + (tr?.lang || "") + floorOnly() + valid;
+  const key = (f || "") + (tr?.lang || "") + floorOnly() + valid + deaf();
   if (key === nextTitleKey) return;
   nextTitleKey = key;
   const el = $("next-title");
   el.textContent = "";
   if (!f) return;
   // a phone that knows only its own floor and has no prediction yet: say what it is doing
-  if (floorOnly()) { el.textContent = t(valid ? "next.title_mine" : "next.listening"); return; }
+  if (floorOnly()) { el.textContent = t(valid ? "next.title_mine" : deaf() ? "next.not_listening" : "next.listening"); return; }
   // "Next arrival at floor {floor}" with the floor number emphasised
   const [before, after = ""] = t("next.title").split("{floor}");
   const num = document.createElement("bdi");
@@ -809,6 +835,7 @@ async function main() {
   else api = new ApiClient(apiBase, onState, onTransport);
   window.__api = api;
   api.start();
+  updater.start();
   keeper.allowVideo = ui.video;
   if (ui.keepawake || phoneMode) keeper.enable(); // a phone that is the tracker must keep its screen on
   updateThemeButton();

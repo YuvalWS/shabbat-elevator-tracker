@@ -13,6 +13,7 @@ home-screen name say so.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -26,12 +27,14 @@ CONFIG_JS = """// The generic site: no default server. The page asks where the t
 export const DEFAULT_API_BASE = null;
 export const CHANNEL = "";
 export const VERSION = {version};
+export const BUILD = {build};
 """
 
 CHANNEL_JS = """// A test build beside the main site, on the same origin: its storage is kept apart.
 export const DEFAULT_API_BASE = null;
 export const CHANNEL = {channel};
 export const VERSION = {version};
+export const BUILD = {build};
 if (typeof Storage !== "undefined") {{
   const prefix = {prefix};
   const {{ getItem, setItem, removeItem }} = Storage.prototype;
@@ -46,18 +49,27 @@ def build(out: Path, channel: str = "") -> None:
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(WEB, out, ignore=shutil.ignore_patterns("__init__.py", "__pycache__", "*.pyc"))
+    bundle = build_zip()
+    files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    h = hashlib.sha256(__version__.encode() + bundle)
+    for f in files:
+        h.update(f.encode() + (out / f).read_bytes().replace(b"\r\n", b"\n"))
+    build_id = h.hexdigest()[:12]  # any change is a new build, even with the same version
     if channel:
         js = CHANNEL_JS.format(channel=json.dumps(channel), prefix=json.dumps(channel + ":"),
-                               version=json.dumps(__version__))
+                               version=json.dumps(__version__), build=json.dumps(build_id))
         (out / "config.js").write_text(js, encoding="utf-8")
         manifest = json.loads((out / "manifest.webmanifest").read_text(encoding="utf-8"))
         manifest["name"] += f" ({channel})"
         manifest["short_name"] += f" {channel}"
         (out / "manifest.webmanifest").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     else:
-        (out / "config.js").write_text(CONFIG_JS.format(version=json.dumps(__version__)), encoding="utf-8")
+        (out / "config.js").write_text(CONFIG_JS.format(version=json.dumps(__version__), build=json.dumps(build_id)), encoding="utf-8")
     (out / "phone").mkdir()
-    (out / "phone" / "tracker.zip").write_bytes(build_zip())
+    (out / "phone" / "tracker.zip").write_bytes(bundle)
+    # what update.js compares, and the files it refreshes before reloading
+    (out / "version.json").write_text(json.dumps({
+        "version": __version__, "build": build_id, "files": ["./", *files, "phone/tracker.zip"]}) + "\n", encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")
 
 

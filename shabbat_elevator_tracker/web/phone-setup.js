@@ -522,12 +522,14 @@ export class Welcome {
   /** Called on every state: shows the welcome once, when it is safe to ask. */
   maybe() {
     const a = this.api, s = a.lastState;
+    // "This phone is listening" no more: it would also cover the warning (it is offered again later)
+    if (this.dlg.open && a.micProblem()) this.dlg.close();
     if (lsGet(WELCOMED_KEY) || !a.config || !s || this.running) return;
     // a phone set up from a file, or before this step existed: nothing to welcome
     const placed = s.calendar && s.calendar.location_set !== false;
     const layout = !(s.layout && s.layout.floors_known === false);
     if (placed || layout) { lsSet(WELCOMED_KEY, "1"); return; }
-    const listening = a.mic.state === "on" && a.ctx && a.ctx.state === "running";
+    const listening = a.mic.state === "on" && a.listening();
     if (!listening || quiet(s) || document.querySelector("dialog[open]")) return;
     this.dlg.showModal();
   }
@@ -581,7 +583,7 @@ export class MainCards {
 
   update() {
     const a = this.api, t = this.t, s = a.config ? a.lastState : null;
-    const l = learning(s);
+    const l = a.micProblem() ? null : learning(s); // nothing is learned without a microphone
     const card = $("learn-card");
     card.hidden = !l;
     if (l) {

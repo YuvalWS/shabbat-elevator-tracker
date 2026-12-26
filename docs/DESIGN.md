@@ -226,6 +226,10 @@ detector:
   min_similarity: 0.80           # used only if signature is set
   background_window_seconds: 30
   background_percentile: 20
+  smooth_seconds: 0.0            # > 0 for a faint buzz: average over about its own length
+  minus_room: false              # with smooth_seconds: the band minus the median band
+  beeps: false                   # with smooth_seconds: a train of beeps
+  rounds_only: false             # with smooth_seconds: lock only on several rounds together
 
 sync:
   gate_seconds: 8.0
@@ -1130,6 +1134,13 @@ runs everything; nothing is sent out.
   into an `AudioContext` at 16 kHz and an AudioWorklet (`web/phone-worklet.js`) that cuts 0.5 s
   Int16 chunks and stamps each with the wall-clock time of its first sample, on the audio thread.
   When the audio clock and the wall clock drift more than 0.5 s apart it starts a new session.
+- **No microphone** (`web/phone-mic.js`, `tests/web/phone-mic.test.mjs`): the page says
+  "listening" only while the microphone is open and delivers sound (`isListening`). Otherwise a
+  warning says why (`micRefusal`: getUserMedia's error with the Permissions API state) with the
+  steps to allow it in Chrome's site settings and in Android's permission for Chrome, and Try
+  again. A refusal with the permission `granted` means Android refused Chrome; Chrome does not
+  always tell the two apart, so both lists are shown, the likely one first. "Tap to start" never
+  covers the warning. Allowing it starts listening by itself; an open question is not asked again.
 - **Engine:** a module Web Worker (`web/phone-worker.js`) loads Pyodide (pinned version) from
   jsDelivr and this package from `GET /phone/tracker.zip` (`phonebundle.py`), and runs
   `embedded.Phone`: a `Service` with `audio.source: push` (`ingest.PushIngest`: no ffmpeg; the
@@ -1139,7 +1150,7 @@ runs everything; nothing is sent out.
   visitor counting, no manual sync, no admin report.
 - **An unknown sound:** the reference building's buzz is not assumed. Until the config names
   `detector.band_hz`, or a learned result exists, the pipeline has no sync engine (nothing is
-  predicted, the reason is `learning`) and keeps the 0-4 kHz band features of the last 4 hours
+  predicted, the reason is `learning`) and keeps the 0-4 kHz band features of the last 8 hours
   (`FeatureBuffer`, float16, about 3 MB per hour). Once an hour is kept, and every 30 minutes
   after, it runs `calibrate_features` (the `calibrate` analysis, split from reading WAVs, with
   cycles from 90 s) on them. The result is applied only if it is clear: at least 10 sounds on
@@ -1174,6 +1185,11 @@ runs everything; nothing is sent out.
   header and data flushed every 5 s; at start a file whose header disagrees with its size is
   repaired. A failed write closes the file and tries a new one 10 s later; under 300 MB of quota
   it stops. `localStorage phone.raw` holds the stop time (30 h), so a reload goes on recording.
+  Only one page writes: with the installed app and a browser tab both open, both used to (twice the
+  storage). The worker holds a Web Lock (`raw-recording:<dir>`) while its page hears sound, and lets
+  go in the background, after 10 s without sound, or when it dies; the other page's worker waits in
+  line, says so, and takes over. A `storage` event carries Start and Stop to the other pages, and a
+  stopped worker keeps the lock 1 s more so that none takes over before it knows.
   The export is stored (uncompressed) zips of at most 1 GB, Blobs over the files on the disk.
 - **Anchor among noise:** in a flat (TV, talking) two unrelated sounds often sit a cycle apart
   by chance, and the old "another sound 1-2 cycles away (+-5 s)" test let them in: a phone test
@@ -1194,6 +1210,40 @@ runs everything; nothing is sent out.
   recordings take the same path as before: `anchor_level_db` 25). Synthetic test building: before,
   a buzz 17 dB over the background in its band was not learned; now 11 dB is (peaks about
   +18 dB, threshold 15). The phone's real tuning export gives the same result as before.
+- **A faint buzz (`faint.py`):** when `calibrate_features` finds nothing steady (it reads the last
+  4 hours), `calibrate_faint` looks for a sound by its repetition alone; no single event has to
+  stand out.
+  - *Prepare:* 1 s steps per 100 Hz band, minus the median of all bands (speech and bangs fill
+    many bands and cancel out, a buzzer is a few narrow tones), averaged over 2 or 5 s, scaled to
+    the band's own noise and clipped. A fifth look takes the loudest 0.2 s of each second, for
+    trains of beeps.
+  - *Search:* each band's autocorrelation, summed at up to 40 multiples of every cycle of 90 to
+    1800 s, over the last hour, 2 hours, and everything kept.
+  - *Verify, round by round:* is the loudest moment of the round at the expected time? At least 8
+    rounds, heard in half of them, spread up to 1.5 s; or 20 rounds, heard in 30 %, when chance
+    cannot explain it (p < 1e-8). A multiple of a short repetition (a fridge) and a multiple,
+    half or third of the real cycle are refused.
+  - *Confirm:* a result that only just passes is used after the next attempt finds the same cycle.
+  - *Live:* `LiveScore` (`detector.smooth_seconds`, `minus_room`, `beeps`) and `RoundTracker`,
+    which lays the last 8 rounds on top of each other. If other sounds in the home also reach the
+    threshold (`rounds_only`), only the rounds together move the lock, never a single sound. A stop
+    that a loud room would have drowned is not counted as a miss.
+  - *Limits:* a buzz as faint as the changes in the room is not learned (it stays "learning"). The
+    100 Hz bands spread a pure tone's 1 to 10 Hz over a whole band: on one home's audio, 8 Hz bins
+    made the true cycle stand out about 1.6 times more. A route fit is not made for a faint buzz.
+- **New versions (`update.js`):** `build_site.py` writes the version and a build hash into
+  `config.js` and `version.json` (with the list of files). An open page compares them when it
+  opens, when it comes to the front, and every 30 minutes; for a newer build it fetches every file
+  past the browser's cache, all or nothing, and reloads. Never inside the elevator window or the 2
+  hours before it (with no calendar: Friday noon to Saturday night), nor within a minute of a
+  touch, with a dialog open, in full screen or during a raw recording. A page served by a
+  building's own server compares the version in the state instead. The phone's service worker asks
+  the network past the 10-minute cache of GitHub Pages. Raise the version with every release: the
+  page then says "Updated to version ..." once.
+- **Local dataset of buildings:** `tools/dataset.py` keeps band levels per building and phone in
+  `test-data/buildings/` (never committed) and replays each as the phone would;
+  `tests/recordings/test_buildings.py` runs it, and is skipped where the data is absent.
+  `tools/quiet_part.py` cuts a part without speech from raw recordings.
 - **Files in and out:** `Phone.export_file(kind)` (learned, learned_config, events, backup; the
   page has the config itself) and the module-level `import_file(data_dir, kind, bytes)` (config,
   learned, backup), which works before any config exists (the worker boots Python with

@@ -164,6 +164,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 .debug pre { font-size: 0.78rem; overflow: auto; max-height: 40vh; background: var(--chip); padding: 8px; border-radius: 8px; direction: ltr; text-align: start; }
 
 .foot { color: var(--muted); font-size: 0.85rem; text-align: center; padding-block: 4px; }
+.updated { position: fixed; inset-inline: 0; bottom: 16px; z-index: 9; width: fit-content; margin-inline: auto; padding: 10px 18px;
+  border-radius: 999px; background: var(--accent); color: var(--accent-text); box-shadow: var(--shadow); }
 .foot-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; }
 .foot-row > span { white-space: nowrap; }
 .memorial { margin-bottom: 2px; }
@@ -286,6 +288,15 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
   border-radius: 10px; padding: .6rem 1rem; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .phone-banner[hidden] { display: none; }
 .phone-banner span { flex: 1; }
+/* the microphone warning: the steps scroll, Try again always stays in view */
+#phone-mic:not([hidden]) { flex-direction: column; align-items: stretch; max-height: min(75vh, 38rem); width: 100%; max-width: 40rem;
+  margin-inline: auto; box-sizing: border-box; }
+.mic-body { overflow-y: auto; min-height: 0; }
+.mic-body strong { font-size: 1.2rem; color: var(--bad); }
+.mic-body p { margin: .35rem 0; }
+.mic-body .again { font-weight: 600; }
+.mic-body h3 { font-size: 1rem; margin: .75rem 0 .25rem; }
+.mic-body ol { margin: 0; padding-inline-start: 1.5rem; line-height: 1.5; }
 
 /* ---------- the start dialog: two big choices ---------- */
 .choices { display: flex; flex-direction: column; gap: 10px; }
