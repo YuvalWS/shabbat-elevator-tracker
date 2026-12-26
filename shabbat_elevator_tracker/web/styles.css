@@ -164,6 +164,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 .debug pre { font-size: 0.78rem; overflow: auto; max-height: 40vh; background: var(--chip); padding: 8px; border-radius: 8px; direction: ltr; text-align: start; }
 
 .foot { color: var(--muted); font-size: 0.85rem; text-align: center; padding-block: 4px; }
+.updated { position: fixed; inset-inline: 0; bottom: 16px; z-index: 9; width: fit-content; margin-inline: auto; padding: 10px 18px;
+  border-radius: 999px; background: var(--accent); color: var(--accent-text); box-shadow: var(--shadow); }
 .foot-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; }
 .foot-row > span { white-space: nowrap; }
 .memorial { margin-bottom: 2px; }

@@ -129,6 +129,7 @@
  "transport.down": "מנותק",
  "transport.connecting": "מתחבר",
  "footer.version": "גרסה {v}",
+ "footer.updated": "עודכן לגרסה {v}",
  "parsha.bereshit": "בראשית",
  "parsha.noach": "נח",
  "parsha.lech_lecha": "לך לך",

@@ -129,6 +129,7 @@
  "transport.down": "disconnected",
  "transport.connecting": "connecting",
  "footer.version": "version {v}",
+ "footer.updated": "Updated to version {v}",
  "parsha.bereshit": "Bereshit",
  "parsha.noach": "Noach",
  "parsha.lech_lecha": "Lech Lecha",

@@ -7,3 +7,5 @@ export const DEFAULT_API_BASE = "";
 export const CHANNEL = "";
 // The version of these files; empty = the same as the server's (it serves both).
 export const VERSION = "";
+// The build of these files, compared with version.json beside them (update.js); empty = no such file.
+export const BUILD = "";

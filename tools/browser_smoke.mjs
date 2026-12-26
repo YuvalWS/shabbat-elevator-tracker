@@ -5,6 +5,7 @@
 //      phone" listens at once on Chrome's fake microphone with nothing set up; the welcome step
 //      then sets the city, the building (wizard) and the home screen, or is skipped; on Shabbat
 //      the screen shows only the learning progress;
+//      a page left open moves to a new version, not on Shabbat;
 //      "I have a settings file" starts from a file; the raw recording survives a crash of the
 //      page and its zip is read by the tracker's replay code;
 //   2. the engine: tools/phone_smoke.py in a module worker with the same Pyodide the phone
@@ -418,6 +419,30 @@ print(len(files), "files")
     return { ok, detail: JSON.stringify(g) };
   });
   await reset(tab, origin);
+
+  // a page left open moves to a new version by itself, but never on Shabbat
+  {
+    const files = ["config.js", "version.json"].map((f) => join(site, f));
+    const old = files.map((f) => readFileSync(f, "utf8"));
+    const build = JSON.parse(old[1]).build;
+    await tab.go(origin + "/");
+    await tab.waitFor("document.getElementById('version').textContent !== ''", 10000, "the version");
+    await tab.evaluate("localStorage.setItem('set.version', 'old'); window.__sameage = 1; document.querySelectorAll('dialog[open]').forEach((d) => d.close())");
+    files.forEach((f, i) => writeFileSync(f, old[i].replaceAll(build, "newbuild0000").replace(/("?VERSION"? = |"version": )"[^"]+"/, '$1"9.9.9"')));
+    const at = (iso) => `{ const t = Date.parse("${iso}"); Date.now = () => t; document.dispatchEvent(new Event("visibilitychange")); }`;
+    await step("a new version does not load on Shabbat", async () => {
+      await tab.evaluate(at("2026-01-03T11:00:00"));
+      await new Promise((r) => setTimeout(r, 3000));
+      return { ok: await tab.evaluate("window.__sameage === 1") };
+    });
+    await step("on a weekday the open page moves to it and says so", async () => {
+      await tab.evaluate(at("2026-01-06T11:00:00"));
+      await tab.waitFor("!window.__sameage && document.getElementById('version')?.textContent.includes('9.9.9')", 15000, "the new version");
+      return { ok: await tab.evaluate("!document.getElementById('updated').hidden"), detail: await tab.evaluate("document.getElementById('updated').textContent") };
+    });
+    files.forEach((f, i) => writeFileSync(f, old[i]));
+    await reset(tab, origin);
+  }
 
   // "I have a settings file": a new phone from an exported config
   const file = join(work, "elevator-config.yaml");

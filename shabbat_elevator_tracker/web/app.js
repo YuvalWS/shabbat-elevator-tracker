@@ -1,8 +1,9 @@
-import { CHANNEL, VERSION, DEFAULT_API_BASE } from "./config.js"; // first: a test build's storage prefix
+import { BUILD, CHANNEL, DEFAULT_API_BASE, VERSION } from "./config.js"; // first: a test build's storage prefix
 import { ApiClient, testServer } from "./api.js";
 import { LANGS, Translator, autoLang, loadStrings } from "./i18n.js";
 import { nextArrival, position } from "./model.js";
 import { Shaft } from "./shaft.js";
+import { Updater } from "./update.js";
 import { ScreenKeeper } from "./wake.js";
 
 const SUPPORTED_API = 1;
@@ -255,6 +256,7 @@ function buildFloors() {
 // ---------------------------------------------------------------- state
 function onState(s) {
   state = s;
+  if (apiBase === "") updater.serverVersion(s.version);
   if (s.api_version !== SUPPORTED_API) {
     showMessage(t("status.server_version", { v: s.api_version }), "bad");
     return;
@@ -270,10 +272,30 @@ function onState(s) {
   render();
 }
 
+// A new version loads by itself, but not under a finger, an open dialog, full screen (a reload
+// leaves it) or a raw recording.
+const updater = new Updater({
+  calendar: () => state?.calendar,
+  busy: () => !!document.querySelector("dialog[open]") || !!fsElement() || localStorage.getItem("phone.raw") !== null,
+});
+
+/** Say once that the version changed since the last visit. */
+function noteUpdate(v) {
+  const before = store.get("version");
+  if (v === before) return;
+  store.set("version", v);
+  if (!before) return;
+  const n = $("updated");
+  n.textContent = t("footer.updated", { v });
+  n.hidden = false;
+  setTimeout(() => { n.hidden = true; }, 12000);
+}
+
 function renderVersion() {
-  const v = VERSION || state?.version;
+  const v = VERSION || (apiBase === "" ? state?.version : null);
+  if (v) noteUpdate(v);
   $("version").hidden = $("version-sep").hidden = !v;
-  $("version").textContent = v ? t("footer.version", { v }) + (CHANNEL ? ` · ${CHANNEL} build` : "") : "";
+  $("version").textContent = v ? t("footer.version", { v }) + (CHANNEL ? ` · ${CHANNEL} build ${BUILD.slice(0, 7)}` : "") : "";
 }
 
 function showMessage(text, cls, invalid = !!text) {
@@ -809,6 +831,7 @@ async function main() {
   else api = new ApiClient(apiBase, onState, onTransport);
   window.__api = api;
   api.start();
+  updater.start();
   keeper.allowVideo = ui.video;
   if (ui.keepawake || phoneMode) keeper.enable(); // a phone that is the tracker must keep its screen on
   updateThemeButton();

@@ -1219,6 +1219,15 @@ runs everything; nothing is sent out.
   - *Limits:* a buzz as faint as the changes in the room is not learned (it stays "learning"). The
     100 Hz bands spread a pure tone's 1 to 10 Hz over a whole band: on one home's audio, 8 Hz bins
     made the true cycle stand out about 1.6 times more. A route fit is not made for a faint buzz.
+- **New versions (`update.js`):** `build_site.py` writes the version and a build hash into
+  `config.js` and `version.json` (with the list of files). An open page compares them when it
+  opens, when it comes to the front, and every 30 minutes; for a newer build it fetches every file
+  past the browser's cache, all or nothing, and reloads. Never inside the elevator window or the 2
+  hours before it (with no calendar: Friday noon to Saturday night), nor within a minute of a
+  touch, with a dialog open, in full screen or during a raw recording. A page served by a
+  building's own server compares the version in the state instead. The phone's service worker asks
+  the network past the 10-minute cache of GitHub Pages. Raise the version with every release: the
+  page then says "Updated to version ..." once.
 - **Local dataset of buildings:** `tools/dataset.py` keeps band levels per building and phone in
   `test-data/buildings/` (never committed) and replays each as the phone would;
   `tests/recordings/test_buildings.py` runs it, and is skipped where the data is absent.
